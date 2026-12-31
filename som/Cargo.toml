@@ -1,0 +1,13 @@
+[package]
+name = "som"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Editor de áudio em várias faixas: arquivos, edição, efeitos, gravação e exportação"
+
+[dependencies]
+craft-audio.workspace = true
+craft-audio-dsp.workspace = true
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

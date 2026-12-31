@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 default-members = ["nucleo"]
-members = ["nucleo", "cinema", "windows", "ponte"]
+members = ["nucleo", "cinema", "som", "windows", "ponte"]
 
 [workspace.package]
 version = "0.3.0"
@@ -28,6 +28,10 @@ filmcraft-platform = { git = "https://github.com/storytold/filmcraft", rev = "fe
 filmcraft-project = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
 filmcraft-render = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
 filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+
+# Som: craft-libs (MIT OR Apache-2.0), no mesmo commit que o FilmCraft usa.
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "cdc0c31a0585ae0f2d9fe5b9409499134720c44f", default-features = false, features = ["decode", "lossless-encode", "aac-encode", "mp3-encode"] }
+craft-audio-dsp = { git = "https://github.com/storytold/craft-libs", rev = "cdc0c31a0585ae0f2d9fe5b9409499134720c44f" }
 
 [profile.dev]
 debug = "line-tables-only"
