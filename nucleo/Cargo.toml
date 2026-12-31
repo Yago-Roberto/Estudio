@@ -1,0 +1,17 @@
+[package]
+name = "nucleo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+lightcraft-codecs.workspace = true
+lightcraft-develop.workspace = true
+lightcraft-geom.workspace = true
+lightcraft-pipeline.workspace = true
+lightcraft-raster.workspace = true
+lightcraft-raw.workspace = true
+lightcraft-color.workspace = true
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

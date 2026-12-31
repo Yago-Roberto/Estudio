@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["nucleo"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Motor de fotos: LightCraft v0.24.0 (MIT OR Apache-2.0), preso neste commit.
+[workspace.dependencies]
+lightcraft-codecs = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224", default-features = false, features = ["parallel", "heif"] }
+lightcraft-color = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+lightcraft-develop = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+lightcraft-geom = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+lightcraft-pipeline = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+lightcraft-raster = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+lightcraft-raw = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+[profile.release]
+strip = true
+lto = "thin"
