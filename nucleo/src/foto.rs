@@ -147,6 +147,8 @@ impl Foto {
     pub fn ponto(&self, a: &Ajustes, vista: Vista, x: f64, y: f64) -> [f64; 2] {
         let f = motor::frame_for(&self.tela, &self.info, &a.para_motor(&self.info), vista != Vista::Inteira);
         let p = f.out_to_norm(1000, 1000).apply(Point::new(x * 1000.0, y * 1000.0));
+        // o motor responde na foto já girada; o que é guardado fica na foto como veio da câmera
+        let p = motor::redeye::oriented_to_source(a.orientacao(), p);
         [p.x, p.y]
     }
 

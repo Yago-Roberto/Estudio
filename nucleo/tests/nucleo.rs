@@ -98,17 +98,28 @@ fn apagar_tira_o_poste_nos_tres_modos() {
 
 #[test]
 fn apagar_acerta_o_lugar_com_a_foto_girada_espelhada_e_cortada() {
-    let mut s = sessao(true);
-    s.girar();
-    s.espelhar();
-    s.proporcao(1);
-    // o apagador mostra a foto inteira, girada e espelhada; o corte volta depois
-    let p = ver(&s, Vista::Inteira);
-    let reds: Vec<(usize, usize)> = (0..p.pixels.len()).filter(|&i| p.pixels[i][0] > 180 && p.pixels[i][1] < 80).map(|i| (i % p.largura, i / p.largura)).collect();
-    assert!(!reds.is_empty());
-    let y = reds.iter().map(|r| r.1).sum::<usize>() as f64 / reds.len() as f64 / p.altura as f64;
-    s.apagar(ModoApagar::Linha, Vista::Inteira, &[[0.0, y], [1.0, y]], 0.03);
-    assert!(vermelhos(&ver(&s, Vista::Inteira)) < 20 && vermelhos(&ver(&s, Vista::Editada)) < 20);
+    for giros in 0..4 {
+        for espelhada in [false, true] {
+            let mut s = sessao(true);
+            (0..giros).for_each(|_| s.girar());
+            if espelhada {
+                s.espelhar();
+            }
+            s.proporcao(1);
+            // o apagador mostra a foto inteira, girada e espelhada; o corte volta depois
+            let p = ver(&s, Vista::Inteira);
+            let reds: Vec<(usize, usize)> = (0..p.pixels.len()).filter(|&i| p.pixels[i][0] > 180 && p.pixels[i][1] < 80).map(|i| (i % p.largura, i / p.largura)).collect();
+            assert!(!reds.is_empty());
+            let meio = |v: usize, t: usize| (v as f64 / reds.len() as f64 + 0.5) / t as f64;
+            let (x, y) = (meio(reds.iter().map(|r| r.0).sum(), p.largura), meio(reds.iter().map(|r| r.1).sum(), p.altura));
+            let traco = if giros % 2 == 1 { [[0.0, y], [1.0, y]] } else { [[x, 0.0], [x, 1.0]] };
+            s.apagar(ModoApagar::Linha, Vista::Inteira, &traco, 0.03);
+            let sobrou = |s: &Sessao| [Vista::Inteira, Vista::Editada].map(|v| vermelhos(&ver(s, v)));
+            assert!(sobrou(&s).iter().all(|n| *n < 20), "{giros} giros, espelhada {espelhada}: {:?}", sobrou(&s));
+            s.girar();
+            assert!(sobrou(&s).iter().all(|n| *n < 20), "girar depois de apagar não pode mudar o lugar");
+        }
+    }
 }
 
 #[test]
