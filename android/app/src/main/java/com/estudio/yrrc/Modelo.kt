@@ -57,6 +57,11 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
     var qualEscopo by mutableStateOf(0); private set
     var grafico by mutableStateOf<ImageBitmap?>(null); private set
     var texto by mutableStateOf(-1)
+    /** O que está aberto no painel Pro. Fica aqui, e não na tela, para dobrar o aparelho não fechar nada. */
+    var secao by mutableStateOf(0)
+    var canal by mutableStateOf(0)
+    var parte by mutableStateOf(0)
+    var tom by mutableStateOf(0)
     var presets by mutableStateOf<List<String>>(emptyList()); private set
     var capasPresets by mutableStateOf<List<ImageBitmap>>(emptyList()); private set
     private var fechada = false

@@ -56,7 +56,7 @@ class VideoTest {
 
     @org.junit.Before fun semTocador() { EdicaoVideo.comTocador = false }
 
-    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); c() }
+    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); acordar(); c() }
 
     private fun foto(nome: String, cor: Int): Uri {
         val fotos = System.getProperty("estudio.fotos").orEmpty()

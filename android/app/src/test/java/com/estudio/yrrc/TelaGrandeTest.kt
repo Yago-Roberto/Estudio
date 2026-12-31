@@ -43,7 +43,7 @@ class TelaGrandeTest {
     @get:Rule(order = 1) val tela = createAndroidComposeRule<MainActivity>()
     private val modelo get() = ViewModelProvider(tela.activity)[Modelo::class.java]
 
-    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); c() }
+    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); acordar(); c() }
 
     private fun abrir(): Edicao {
         val fotos = System.getProperty("estudio.fotos").orEmpty()
@@ -110,7 +110,13 @@ class TelaGrandeTest {
         tela.runOnUiThread { e.definir("contraste", 25f); e.soltar() }
         dobrar(false, vertical)
         tudoCabe("$prefixo-aberto")
+        // o painel aberto continua aberto
+        tela.onNodeWithContentDescription("Ajustar").performClick()
+        tela.onNodeWithText("Curva").performClick()
+        tela.onNodeWithTag("curva").assertExists()
         dobrar(true, vertical)
+        tela.waitForIdle()
+        tela.onNodeWithTag("curva").assertExists()
         tudoCabe("$prefixo-meio")
         val foto = tela.onNodeWithTag("palco").getBoundsInRoot()
         val inteira = tela.onRoot().getBoundsInRoot()

@@ -49,7 +49,7 @@ class ProTest {
         espera { modelo.lista.isEmpty() }
     }
 
-    private fun espera(c: () -> Boolean) = tela.waitUntil(30_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); c() }
+    private fun espera(c: () -> Boolean) = tela.waitUntil(30_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); acordar(); c() }
 
     /** Uma foto de verdade quando há a pasta delas; senão, uma bola laranja num fundo azul. */
     private fun abrir(nome: String = "torre.jpg"): Edicao {

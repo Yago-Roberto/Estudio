@@ -276,9 +276,10 @@ impl Editor {
     }
 
     fn curva(&mut self, ui: &mut Ui, t: &Tema) {
-        let lado = ui.available_width().min(240.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), lado), Sense::click_and_drag());
-        let q = Rect::from_center_size(r.center(), Vec2::splat(lado - 20.0));
+        // à esquerda e embaixo ficam os eixos
+        let lado = (ui.available_width() - 56.0).min(220.0);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), lado + 52.0), Sense::click_and_drag());
+        let q = Rect::from_min_size(pos2(r.center().x - (lado + 56.0) / 2.0 + 44.0, r.top() + 10.0), Vec2::splat(lado));
         let canal = self.pro.canal;
         let mut pontos = self.sessao.ajustes.curvas[canal].clone();
         if pontos.is_empty() {
@@ -324,12 +325,37 @@ impl Editor {
             self.sessao.confirmar();
         }
         let p = ui.painter();
-        for k in 0..=4 {
-            let k = k as f64 / 4.0;
-            p.line_segment([na([k, 0.0]), na([k, 1.0])], Stroke::new(1.0, t.trilha));
-            p.line_segment([na([0.0, k]), na([1.0, k])], Stroke::new(1.0, t.trilha));
-        }
         let c = [t.texto, Color32::from_rgb(0xFF, 0x6B, 0x6B), Color32::from_rgb(0x57, 0xBB, 0x57), Color32::from_rgb(0x6B, 0x9B, 0xFF)][canal];
+        let letra = FontId::proportional(10.5);
+        let grade = t.sub.gamma_multiply(0.45);
+        for k in 0..=4 {
+            let n = (k * 25).to_string();
+            let k = k as f64 / 4.0;
+            p.line_segment([na([k, 0.0]), na([k, 1.0])], Stroke::new(1.0, grade));
+            p.line_segment([na([0.0, k]), na([1.0, k])], Stroke::new(1.0, grade));
+            p.text(na([k, 0.0]) + vec2(0.0, 11.0), Align2::CENTER_TOP, &n, letra.clone(), t.sub);
+            p.text(na([0.0, k]) - vec2(11.0, 0.0), Align2::RIGHT_CENTER, &n, letra.clone(), t.sub);
+        }
+        // do escuro ao claro: embaixo o tom que entra, à esquerda o que sai
+        let claro = if canal == 0 { Color32::WHITE } else { c };
+        let faixa = |cantos: [Pos2; 4]| {
+            let mut m = Mesh::default();
+            for (i, x) in cantos.into_iter().enumerate() {
+                m.colored_vertex(x, if i < 2 { Color32::BLACK } else { claro });
+            }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(1, 2, 3);
+            Shape::mesh(m)
+        };
+        let (e, b) = (q.left() - 7.0, q.bottom() + 3.0);
+        p.add(faixa([pos2(q.left(), b), pos2(q.left(), b + 4.0), pos2(q.right(), b), pos2(q.right(), b + 4.0)]));
+        p.add(faixa([pos2(e, q.bottom()), pos2(e + 4.0, q.bottom()), pos2(e, q.top()), pos2(e + 4.0, q.top())]));
+        p.text(pos2(q.center().x, q.bottom() + 26.0), Align2::CENTER_TOP, "Entrada", letra.clone(), t.sub);
+        let sai = p.layout_no_wrap("Saída".into(), letra, t.sub);
+        let canto = pos2(q.left() - 44.0, q.center().y + sai.size().x / 2.0);
+        p.add(epaint::TextShape::new(canto, sai, t.sub).with_angle(-std::f32::consts::FRAC_PI_2));
+        // sem mudança nenhuma, a curva é esta reta
+        p.extend(Shape::dashed_line(&[na([0.0, 0.0]), na([1.0, 1.0])], Stroke::new(1.0, t.sub), 4.0, 4.0));
         let linha = (0..=64).map(|k| { let x = k as f64 / 64.0; na([x, curva_em(&pontos, x).clamp(0.0, 1.0)]) }).collect();
         p.add(Shape::line(linha, Stroke::new(2.0, c)));
         for x in &pontos {

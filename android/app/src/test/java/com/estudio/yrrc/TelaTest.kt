@@ -53,7 +53,7 @@ class TelaTest {
     }
 
     /** O motor trabalha em outras linhas: espera a condição, deixando a tela andar. */
-    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); c() }
+    private fun espera(c: () -> Boolean) = tela.waitUntil(20_000) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); acordar(); c() }
 
     /** O app de um teste herda a lista do anterior. */
     @Before fun limpar() {

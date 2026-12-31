@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +67,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +104,7 @@ fun PainelPro(e: Edicao, pincel: Float, mudarPincel: (Float) -> Unit, apaga: Boo
 /** Uma fila de escolhas que rola de lado. */
 @Composable
 private fun Fichas(nomes: List<String>, escolhida: Int, mod: Modifier = Modifier, escolher: (Int) -> Unit) =
-    LazyRow(mod.padding(vertical = 6.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(mod.padding(vertical = 6.dp), rememberLazyListState((escolhida - 1).coerceAtLeast(0)), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(nomes) { i, n -> Opcao(n, i == escolhida) { escolher(i) } }
     }
 
@@ -154,13 +160,9 @@ private fun LazyListScope.controles(e: Edicao, lista: List<Controle>) = items(li
 
 @Composable
 private fun PainelRevelar(e: Edicao) {
-    var secao by rememberSaveable { mutableIntStateOf(0) }
-    var canal by rememberSaveable { mutableIntStateOf(0) }
-    var parte by rememberSaveable { mutableIntStateOf(0) }
-    var tom by rememberSaveable { mutableIntStateOf(0) }
-    val (nome, lista) = Catalogo.secoes[secao]
+    val (nome, lista) = Catalogo.secoes[e.secao]
     val s = e.estado
-    Fichas(Catalogo.secoes.map { it.first }, secao) { secao = it; e.pedirCinza(false) }
+    Fichas(Catalogo.secoes.map { it.first }, e.secao) { e.secao = it; e.pedirCinza(false) }
     LazyColumn(Modifier.fillMaxSize().testTag("lista"), contentPadding = PaddingValues(bottom = 16.dp)) {
         when (nome) {
             "Cor" -> {
@@ -173,19 +175,19 @@ private fun PainelRevelar(e: Edicao) {
                 controles(e, lista)
             }
             "Curva" -> {
-                item { Fichas(listOf("Geral", "Vermelho", "Verde", "Azul"), canal) { canal = it } }
-                item { Curva(e, canal) }
+                item { Fichas(listOf("Geral", "Vermelho", "Verde", "Azul"), e.canal) { e.canal = it } }
+                item { Curva(e, e.canal) }
                 item { Dica("Toque na linha para criar um ponto. Dois toques no ponto tiram ele.") }
                 controles(e, lista)
             }
             "Misturador" -> {
-                item { Fichas(listOf("Matiz", "Saturação", "Luminância"), parte) { parte = it } }
-                val p = "hsl"[parte] + "_"
+                item { Fichas(listOf("Matiz", "Saturação", "Luminância"), e.parte) { e.parte = it } }
+                val p = "hsl"[e.parte] + "_"
                 itemsIndexed(lista.filter { it.chave.startsWith(p) }, { _, c -> c.chave }) { i, c -> LinhaControle(e, c, s.valor(c.chave), cor = CoresMistura[i]) }
             }
             "Gradação" -> {
-                item { Fichas(listOf("Sombras", "Meios-tons", "Realces", "Tudo"), tom) { tom = it } }
-                val p = "g" + "smrg"[tom] + "_"
+                item { Fichas(listOf("Sombras", "Meios-tons", "Realces", "Tudo"), e.tom) { e.tom = it } }
+                val p = "g" + "smrg"[e.tom] + "_"
                 item { Roda(e, p) }
                 controles(e, lista.filter { it.chave.startsWith(p) || it.chave == "g_mistura" || it.chave == "g_equilibrio" })
             }
@@ -216,21 +218,28 @@ private fun curvaEm(p: List<Offset>, x: Float): Float {
     return (2 * t3 - 3 * t2 + 1) * p[i].y + (t3 - 2 * t2 + t) * h * m(i) + (-2 * t3 + 3 * t2) * p[i + 1].y + (t3 - t2) * h * m(i + 1)
 }
 
+private val EIXO_ESQUERDA = 44.dp
+private val EIXO_DIREITA = 14.dp
+private val EIXO_TOPO = 8.dp
+
 @Composable
 private fun Curva(e: Edicao, canal: Int) {
     val pontos by rememberUpdatedState(e.estado.curvas[canal].ifEmpty { listOf(Offset(0f, 0f), Offset(1f, 1f)) })
     val cor = listOf(Color.White, Color(0xFFFF6B6B), Color(0xFF6BD36B), Color(0xFF6B9BFF))[canal]
+    val medidor = rememberTextMeasurer()
+    // o tamanho não segue a letra do aparelho: os números precisam caber entre as linhas
+    val letra = with(LocalDensity.current) { TextStyle(Color(0xFFB0B0B0), 10.dp.toSp(), lineHeight = 12.dp.toSp()) }
     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
         Canvas(
-            Modifier.size(196.dp).testTag("curva").semantics { contentDescription = "Curva de tom" }.pointerInput(e, canal) {
-                val borda = 16.dp.toPx()
-                val lado = size.width - borda * 2
+            Modifier.size(216.dp, 200.dp).testTag("curva").semantics { contentDescription = "Curva de tom" }.pointerInput(e, canal) {
+                val (esquerda, topo) = EIXO_ESQUERDA.toPx() to EIXO_TOPO.toPx()
+                val lado = size.width - esquerda - EIXO_DIREITA.toPx()
                 var ultimo = 0L to -1
                 fun mandar(p: List<Offset>, vivo: Boolean) = e.pro("curva", "canal" to canal, "pontos" to e.emJson(p), vivo = vivo)
                 awaitEachGesture {
                     val d = awaitFirstDown()
                     d.consume()
-                    fun aqui(p: Offset) = Offset(((p.x - borda) / lado).coerceIn(0f, 1f), (1 - (p.y - borda) / lado).coerceIn(0f, 1f))
+                    fun aqui(p: Offset) = Offset(((p.x - esquerda) / lado).coerceIn(0f, 1f), (1 - (p.y - topo) / lado).coerceIn(0f, 1f))
                     val q = aqui(d.position)
                     val lista = pontos.toMutableList()
                     var i = lista.indices.minBy { (lista[it] - q).getDistance() }
@@ -264,15 +273,28 @@ private fun Curva(e: Edicao, canal: Int) {
                 }
             },
         ) {
-            val borda = 16.dp.toPx()
-            val lado = size.width - borda * 2
-            fun na(p: Offset) = Offset(borda + p.x * lado, borda + (1 - p.y) * lado)
+            val (esquerda, topo) = EIXO_ESQUERDA.toPx() to EIXO_TOPO.toPx()
+            val lado = size.width - esquerda - EIXO_DIREITA.toPx()
+            val fim = topo + lado
+            fun na(p: Offset) = Offset(esquerda + p.x * lado, topo + (1 - p.y) * lado)
+            val (faixa, vao) = 4.dp.toPx() to 3.dp.toPx()
             for (k in 0..4) {
                 val t = k / 4f
-                drawLine(Color(0xFF333333), na(Offset(t, 0f)), na(Offset(t, 1f)))
-                drawLine(Color(0xFF333333), na(Offset(0f, t)), na(Offset(1f, t)))
+                drawLine(Color(0xFF4A4A4A), na(Offset(t, 0f)), na(Offset(t, 1f)), 1.dp.toPx())
+                drawLine(Color(0xFF4A4A4A), na(Offset(0f, t)), na(Offset(1f, t)), 1.dp.toPx())
+                val n = medidor.measure("${k * 25}", letra)
+                drawText(n, topLeft = Offset(na(Offset(t, 0f)).x - n.size.width / 2, fim + vao * 2 + faixa))
+                drawText(n, topLeft = Offset(esquerda - vao * 2 - faixa - n.size.width, na(Offset(0f, t)).y - n.size.height / 2))
             }
-            drawLine(Color(0xFF4A4A4A), na(Offset(0f, 0f)), na(Offset(1f, 1f)), 1.dp.toPx())
+            // do escuro ao claro: embaixo o tom que entra, à esquerda o que sai
+            drawRect(Brush.horizontalGradient(listOf(Color.Black, cor), esquerda, esquerda + lado), Offset(esquerda, fim + vao), Size(lado, faixa))
+            drawRect(Brush.verticalGradient(listOf(cor, Color.Black), topo, fim), Offset(esquerda - vao - faixa, topo), Size(faixa, lado))
+            val entra = medidor.measure("Entrada", letra)
+            drawText(entra, topLeft = Offset(esquerda + (lado - entra.size.width) / 2, size.height - entra.size.height))
+            val sai = medidor.measure("Saída", letra)
+            rotate(-90f, Offset(sai.size.height / 2f, topo + lado / 2)) { drawText(sai, topLeft = Offset((sai.size.height - sai.size.width) / 2f, topo + (lado - sai.size.height) / 2)) }
+            // sem mudança nenhuma, a curva é esta reta
+            drawLine(Color(0xFF8A8A8A), na(Offset(0f, 0f)), na(Offset(1f, 1f)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
             val linha = Path()
             for (k in 0..64) na(Offset(k / 64f, curvaEm(pontos, k / 64f).coerceIn(0f, 1f))).let { if (k == 0) linha.moveTo(it.x, it.y) else linha.lineTo(it.x, it.y) }
             drawPath(linha, cor, style = Stroke(2.4.dp.toPx()))
