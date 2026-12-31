@@ -63,7 +63,8 @@ class TelaTest {
     }
 
     private fun abrir(f: File, ferramenta: Ferramenta = Ferramenta.Ajustar): Edicao {
-        tela.runOnUiThread { modelo.abrir(Uri.fromFile(f), ferramenta) }
+        // os testes dividem a mesma pasta de dados: outro pode ter deixado o modo Pro ligado
+        tela.runOnUiThread { if (modelo.pro) modelo.trocarPro(); modelo.abrir(Uri.fromFile(f), ferramenta) }
         espera { modelo.edicao?.let { it.origem == Uri.fromFile(f).toString() && it.imagem != null } == true }
         return modelo.edicao!!
     }

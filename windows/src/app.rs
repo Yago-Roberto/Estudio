@@ -55,6 +55,8 @@ pub struct App {
     escolhendo: Option<Ferramenta>,
     busca: String,
     recado: Option<(String, f64)>,
+    era_pro: Option<bool>,
+    brilho: [f32; 3],
     tema: Option<Color32>,
 }
 
@@ -75,6 +77,8 @@ impl App {
             escolhendo: None,
             busca: String::new(),
             recado: None,
+            era_pro: None,
+            brilho: crate::brilho::SEM_COR,
             tema: None,
         };
         app.recentes();
@@ -164,7 +168,7 @@ impl App {
                     let f = self.abrindo.take().unwrap_or(Ferramenta::Ajustes);
                     match foto {
                         Ok(foto) => {
-                            let mut e = Editor::novo(origem, Sessao::com(*foto, ajustes), f);
+                            let mut e = Editor::novo(origem, Sessao::com(*foto, ajustes), f, pasta().join("pro").exists());
                             e.guardar(&self.oficina);
                             self.editor = Some(e);
                             self.lugar = Lugar::Foto;
@@ -355,9 +359,9 @@ impl App {
                 Recente::Video(f) => self.abrir_video(&ui.ctx().clone(), Some(&f.id)),
             }
         }
-        resp.context_menu(|ui| match p {
+        Popup::context_menu(&resp).frame(egui::Frame::NONE).show(|ui| crate::vidro::vidro(ui, t, 22.0, Margin::same(8), |ui| match p {
             Recente::Foto(p) => {
-                if ui.button("Tirar da lista").on_hover_text("Os ajustes são esquecidos. A foto original continua onde está.").clicked() {
+                if crate::vidro::item(ui, t, "Tirar da lista").on_hover_text("Os ajustes são esquecidos. A foto original continua onde está.").clicked() {
                     self.oficina.tirar(p.origem.clone());
                     if self.editor.as_ref().is_some_and(|e| e.origem == p.origem) {
                         self.editor = None;
@@ -366,7 +370,7 @@ impl App {
                 }
             }
             Recente::Video(f) => {
-                if ui.button("Apagar projeto").on_hover_text("A montagem é apagada. Os vídeos originais continuam onde estão.").clicked() {
+                if crate::vidro::item(ui, t, "Apagar projeto").on_hover_text("A montagem é apagada. Os vídeos originais continuam onde estão.").clicked() {
                     if self.video.as_ref().is_some_and(|v| v.id == f.id) {
                         self.video = None;
                     }
@@ -377,7 +381,7 @@ impl App {
                     ui.close();
                 }
             }
-        });
+        }));
     }
 }
 
@@ -408,6 +412,14 @@ impl eframe::App for App {
         }
         let tudo = ui.max_rect();
         ui.painter().rect_filled(tudo, 0.0, t.fundo);
+        let alvo = match (self.lugar, &self.editor, &self.video) {
+            (Lugar::Foto, Some(e), _) => Some(e.cor),
+            (Lugar::Video, _, Some(v)) => Some(v.cor),
+            _ => None,
+        };
+        if let Some(alvo) = alvo {
+            crate::brilho::pintar(ui, tudo, &mut self.brilho, alvo);
+        }
         let trilho = Rect::from_min_max(tudo.min + vec2(8.0, 8.0), pos2(tudo.left() + 52.0, tudo.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(trilho), |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -415,9 +427,10 @@ impl eframe::App for App {
         });
         let corpo = Rect::from_min_max(pos2(tudo.left() + 60.0, tudo.top() + if self.lugar == Lugar::Inicio { 0.0 } else { 8.0 }), tudo.max - vec2(12.0, 12.0));
         ui.scope_builder(UiBuilder::new().max_rect(corpo), |ui| {
+            let claro = crate::brilho::por_cima(&t);
             let saida = match (self.lugar, &mut self.editor, &mut self.video) {
-                (Lugar::Foto, Some(e), _) => e.tela(ui, &t, &self.oficina),
-                (Lugar::Video, _, Some(v)) => v.tela(ui, &t),
+                (Lugar::Foto, Some(e), _) => e.tela(ui, &claro, &self.oficina),
+                (Lugar::Video, _, Some(v)) => v.tela(ui, &claro),
                 _ => {
                     self.lugar = Lugar::Inicio;
                     self.inicio(ui, &t);
@@ -428,6 +441,18 @@ impl eframe::App for App {
                 self.sair();
             }
         });
+        if let Some(e) = &mut self.editor {
+            let recado = e.recados.pop();
+            e.recados.clear();
+            // lembra se as ferramentas avançadas estavam ligadas
+            let marca = pasta().join("pro");
+            if self.era_pro.replace(e.modo_pro).is_some_and(|x| x != e.modo_pro) {
+                let _ = if e.modo_pro { std::fs::create_dir_all(pasta()).and_then(|_| std::fs::write(marca, b"")) } else { std::fs::remove_file(marca) };
+            }
+            if let Some(r) = recado {
+                self.avisar(&ctx, r);
+            }
+        }
         if let Some(v) = &mut self.video {
             let (recado, gravou) = (v.recados.pop(), std::mem::take(&mut v.gravou));
             v.recados.clear();

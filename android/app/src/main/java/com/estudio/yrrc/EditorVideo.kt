@@ -424,16 +424,16 @@ private fun Exportar(e: EdicaoVideo, fechar: () -> Unit) {
     val ctx = LocalContext.current
     val indo = e.progresso >= 0
     Dialog({ if (!indo) fechar() }, DialogProperties(dismissOnClickOutside = !indo)) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF252525)).verticalScroll(rememberScrollState()).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().vidro().verticalScroll(rememberScrollState()).padding(22.dp), Arrangement.spacedBy(12.dp)) {
             Text(if (indo) "Exportando ${(e.progresso * 100).roundToInt()}%" else "Exportar vídeo", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             if (indo) {
                 Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFF3B3B3B))) { Box(Modifier.fillMaxWidth(e.progresso.coerceIn(0.02f, 1f)).fillMaxHeight().background(Amarelo, CircleShape)) }
-                Text("Deixe o app aberto até terminar.", color = Color(0xFFA3A3A3), fontSize = 14.sp)
+                Text("Deixe o app aberto até terminar.", color = Color(0xFFC8C8C8), fontSize = 14.sp)
                 BotaoDialogo("Cancelar", Modifier.align(Alignment.CenterHorizontally)) { e.cancelar(); fechar() }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((nome, l) in listOf("720p" to 720, "1080p" to 1080, "4K" to 2160)) Opcao(nome, menor == l, Modifier.weight(1f)) { menor = l } }
                 val (w, h) = e.filme.tamanho(menor)
-                Text("MP4, $w × $h, ${e.filme.quadros} quadros por segundo, ${tempo(e.filme.duracao)}", color = Color(0xFFA3A3A3), fontSize = 14.sp)
+                Text("MP4, $w × $h, ${e.filme.quadros} quadros por segundo, ${tempo(e.filme.duracao)}", color = Color(0xFFC8C8C8), fontSize = 14.sp)
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
                     BotaoDialogo("Compartilhar") {
                         fechar()

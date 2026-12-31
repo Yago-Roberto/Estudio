@@ -36,12 +36,12 @@ import kotlin.math.sqrt
 /** Lado maior da cópia usada na tela. */
 private const val LADO = 2048
 
-enum class Ferramenta { Cortar, Looks, Ajustar, Apagar }
+enum class Ferramenta { Cortar, Looks, Ajustar, Apagar, Mascaras, Moldura }
 
-private data class Pedido(val vista: Int, val w: Int, val h: Int, val rascunho: Boolean, val versao: Int)
+private data class Pedido(val vista: Int, val w: Int, val h: Int, val rascunho: Boolean, val versao: Int, val marca: Boolean, val escopo: Int)
 
 /** Uma foto aberta no motor e o que a tela mostra dela. */
-class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferramenta, private val escopo: CoroutineScope, private val mudou: () -> Unit) {
+class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferramenta, private val escopo: CoroutineScope, private val pasta: String, private val avisar: (String) -> Unit, private val mudou: () -> Unit) {
     var estado by mutableStateOf(Estado(Motor.estado(n))); private set
     var imagem by mutableStateOf<ImageBitmap?>(null); private set
     /** De que vista é a [imagem]: o traço do apagador só vale sobre a foto inteira. */
@@ -49,6 +49,17 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
     var looks by mutableStateOf<List<ImageBitmap>>(emptyList()); private set
     var ferramenta by mutableStateOf(ferramenta); private set
     var apagando by mutableStateOf(false); private set
+    /** O que está sendo procurado na foto, ou nulo. */
+    var procurando by mutableStateOf<String?>(null); private set
+    /** O próximo toque na foto escolhe o cinza de referência. */
+    var contaGotas by mutableStateOf(false); private set
+    /** 0 nada, 1 histograma, 2 forma de onda. */
+    var qualEscopo by mutableStateOf(0); private set
+    var grafico by mutableStateOf<ImageBitmap?>(null); private set
+    var texto by mutableStateOf(-1)
+    var presets by mutableStateOf<List<String>>(emptyList()); private set
+    var capasPresets by mutableStateOf<List<ImageBitmap>>(emptyList()); private set
+    private var fechada = false
 
     private val pedidos = Channel<Pedido>(Channel.CONFLATED)
     private var ultimo: Pedido? = null
@@ -63,20 +74,25 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
         escopo.launch {
             for (p in pedidos) {
                 // a foto pode ter sido fechada enquanto o pedido esperava
-                val b = withContext(Dispatchers.Default) { runCatching { Motor.imagens(Motor.previa(n, p.vista, p.w, p.h, p.rascunho)).first().asImageBitmap() } }
-                b.getOrNull()?.let { imagem = it; vista = p.vista }
+                val b = withContext(Dispatchers.Default) { runCatching { Motor.imagens(Motor.previa(n, p.vista, p.w, p.h, p.rascunho, p.marca, p.escopo)).map { it.asImageBitmap() } } }
+                b.getOrNull()?.let { imagem = it.first(); vista = p.vista; grafico = it.getOrNull(1) }
                 if (p.versao >= versaoApagar) { apagando = false; versaoApagar = Int.MAX_VALUE }
             }
         }
         refazerLooks()
+        lerPresets()
     }
 
     fun tamanho(w: Int, h: Int) { tam = w.coerceIn(16, LADO) to h.coerceIn(16, LADO); pedir() }
 
     private fun pedir() {
         if (tam.first == 0) return
-        val v = if (original) Motor.ORIGINAL else if (ferramenta == Ferramenta.Apagar) Motor.INTEIRA else Motor.EDITADA
-        val p = Pedido(v, tam.first, tam.second, mexendo, versao)
+        val v = if (original) Motor.ORIGINAL else when (ferramenta) {
+            Ferramenta.Apagar -> Motor.INTEIRA
+            Ferramenta.Cortar, Ferramenta.Mascaras -> Motor.SEM_MOLDURA
+            else -> if (contaGotas) Motor.SEM_MOLDURA else Motor.EDITADA
+        }
+        val p = Pedido(v, tam.first, tam.second, mexendo, versao, ferramenta == Ferramenta.Mascaras && !original, qualEscopo)
         if (p != ultimo) { ultimo = p; pedidos.trySend(p) }
     }
 
@@ -87,6 +103,60 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
             looks = withContext(Dispatchers.Default) { runCatching { Motor.imagens(Motor.looks(n, 200)).map { it.asImageBitmap() } }.getOrDefault(looks) }
         }
     }
+
+    private fun lerPresets() {
+        escopo.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { JSONArray(Motor.presets(pasta)).let { a -> List(a.length()) { a.getString(it) } } to Motor.imagens(Motor.presetsMiniaturas(pasta, n, 200)).map { it.asImageBitmap() } }
+            }.getOrNull()?.let { (nomes, capas) -> presets = nomes; capasPresets = capas }
+        }
+    }
+
+    /** Roda fora da tela o que demora; o erro vira aviso. */
+    private fun demorado(oQue: String, f: () -> Unit) {
+        if (procurando != null) return
+        procurando = oQue
+        escopo.launch {
+            val r = withContext(Dispatchers.Default) { runCatching(f) }
+            procurando = null
+            if (fechada) return@launch
+            r.onFailure { avisar(it.message ?: "Não deu certo") }
+            mexer { }
+        }
+    }
+
+    fun guardarPreset(nome: String) {
+        runCatching { Motor.presetGuardar(pasta, n, nome) }.onSuccess { avisar("Preset guardado"); lerPresets() }.onFailure { avisar(it.message ?: "Não deu para guardar o preset") }
+    }
+    fun aplicarPreset(nome: String) = demorado("Aplicando…") { Motor.presetAplicar(pasta, n, nome) }
+    fun tirarPreset(nome: String) { runCatching { Motor.presetTirar(pasta, nome) }; lerPresets() }
+
+    private fun pedido(faz: String, campos: Array<out Pair<String, Any?>>) =
+        JSONObject().put("faz", faz).apply { campos.forEach { (k, v) -> put(k, if (v is Float) v.toDouble() else v ?: JSONObject.NULL) } }.toString()
+
+    /** Um pedido do modo Pro. [vivo]: o dedo ainda está arrastando. */
+    fun pro(faz: String, vararg campos: Pair<String, Any?>, vivo: Boolean = false) =
+        mexer(vivo) { runCatching { Motor.pro(n, pedido(faz, campos)) }.onFailure { avisar(it.message ?: "Não deu certo") } }
+
+    fun novaMascara(t: TipoMascara) {
+        val p = pedido("mascara_nova", arrayOf("tipo" to t.chave))
+        if (t.procura) demorado("Procurando…") { Motor.pro(n, p) } else pro("mascara_nova", "tipo" to t.chave)
+    }
+
+    fun volta(pontos: List<Offset>) {
+        val p = pedido("mascara_volta", arrayOf("pontos" to emJson(pontos)))
+        demorado("Procurando…") { Motor.pro(n, p) }
+    }
+
+    fun nivelar() = demorado("Procurando…") { Motor.pro(n, pedido("nivelar", emptyArray())) }
+
+    fun emJson(pontos: List<Offset>) = JSONArray().apply { pontos.forEach { put(JSONArray().put(it.x.toDouble()).put(it.y.toDouble())) } }
+
+    /** Mexe em vários controles num passo só. Os de máscara levam "m:" na frente. */
+    fun definir(vararg v: Pair<String, Float>) = mexer(true) { v.forEach { (k, x) -> Motor.definir(n, k, x.toDouble()) } }
+
+    fun pedirCinza(sim: Boolean) { contaGotas = sim; pedir() }
+    fun trocarEscopo(q: Int) { qualEscopo = q; if (q == 0) grafico = null; pedir() }
 
     private fun mexer(vivo: Boolean = false, f: () -> Unit) {
         f()
@@ -112,8 +182,8 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
     }
 
     fun mostrarOriginal(sim: Boolean) { original = sim; pedir() }
-    fun trocar(f: Ferramenta) { ferramenta = f; original = false; pedir() }
-    fun fechar() { pedidos.close(); miniaturas?.cancel(); Motor.fechar(n) }
+    fun trocar(f: Ferramenta) { ferramenta = f; original = false; contaGotas = false; pedir() }
+    fun fechar() { fechada = true; pedidos.close(); miniaturas?.cancel(); Motor.fechar(n) }
 }
 
 /** O nome do arquivo, sem a extensão. */
@@ -130,6 +200,18 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
     var recado by mutableStateOf<String?>(null)
     private var espera: Job? = null
     private var guardado = ""
+    private val gosto = app.getSharedPreferences("gosto", Context.MODE_PRIVATE)
+    /** As ferramentas avançadas estão à vista. */
+    var pro by mutableStateOf(gosto.getBoolean("pro", false)); private set
+
+    fun trocarPro() {
+        pro = !pro
+        gosto.edit().putBoolean("pro", pro).apply()
+        edicao?.run {
+            trocarEscopo(if (pro) 1 else 0)
+            if (!pro && (ferramenta == Ferramenta.Mascaras || ferramenta == Ferramenta.Moldura)) trocar(Ferramenta.Ajustar)
+        }
+    }
 
     private val pastaFilmes = File(app.filesDir, "filmes").path
     var filmes by mutableStateOf<List<FilmeGuardado>>(emptyList()); private set
@@ -220,7 +302,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
                 }
             }.onSuccess { (n, origem, nome) ->
                 guardado = ""
-                edicao = Edicao(n, origem, nome, ferramenta, viewModelScope) { depois() }
+                edicao = Edicao(n, origem, nome, ferramenta, viewModelScope, File(app.filesDir, "presets").path, { recado = it }) { depois() }.also { it.trocarEscopo(if (pro) 1 else 0) }
                 depois()
             }.onFailure {
                 recado = if (it is IllegalStateException) it.message else "Não achei essa foto. Ela foi movida ou apagada?"

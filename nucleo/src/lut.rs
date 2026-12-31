@@ -1,6 +1,7 @@
 //! Os controles de luz e cor e o look virados em tabela: é assim que um vídeo recebe, quadro a quadro,
 //! a mesma cor que o motor dá a uma foto.
 use crate::ajustes::Grupo;
+use crate::pro::so_cor;
 use crate::{Ajustes, CONTROLES};
 use lightcraft_codecs::{DecodeOptions, EncodeImage, EncodeMeta, decode, encode_png};
 use lightcraft_pipeline::{self as motor, RenderRequest, SourceInfo};
@@ -20,7 +21,7 @@ impl Lut {
         for c in CONTROLES.iter().filter(|c| c.grupo == Grupo::Detalhes) {
             soma.definir(c.chave, 0.0);
         }
-        let limpo = Ajustes { look: 0, look_forca: 100.0, giro: 0, espelho: false, proporcao: 0, corte: Default::default(), apagados: Vec::new(), ..soma };
+        let limpo = Ajustes { look: 0, look_forca: 100.0, giro: 0, espelho: false, proporcao: 0, corte: Default::default(), apagados: Vec::new(), pro: so_cor(&soma.pro), perspectiva: None, mascaras: Vec::new(), textos: Vec::new(), ..soma };
         if limpo == Ajustes::default() {
             return None;
         }

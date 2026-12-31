@@ -1,4 +1,5 @@
 use crate::apagar::Apagado;
+use crate::pro::{self, CONTROLES_PRO, Mascara, Perspectiva, Texto, Valores};
 use lightcraft_develop::{DevelopSettings, WbMode};
 use lightcraft_geom::{CropGeometry, Orientation, crop_fit_angle};
 use lightcraft_pipeline::SourceInfo;
@@ -20,6 +21,10 @@ pub struct Controle {
     pub min: f64,
 }
 
+fn sem_curva(c: &[Vec<[f64; 2]>; 4]) -> bool {
+    c.iter().all(Vec::is_empty)
+}
+
 macro_rules! controles {
     ($($campo:ident, $nome:literal, $grupo:ident, $min:literal;)*) => {
         /// Os ajustes de uma foto. A foto original nunca muda: isto é tudo o que fica guardado.
@@ -35,6 +40,19 @@ macro_rules! controles {
             pub proporcao: usize,
             pub corte: CropGeometry,
             pub apagados: Vec<Apagado>,
+            /// Controles do modo Pro fora do valor de fábrica (veja [`CONTROLES_PRO`]).
+            #[serde(skip_serializing_if = "Valores::is_empty")]
+            pub pro: Valores,
+            /// Pontos da curva de tom, de 0 a 1: geral, vermelho, verde e azul. Vazia é a reta.
+            #[serde(skip_serializing_if = "sem_curva")]
+            pub curvas: [Vec<[f64; 2]>; 4],
+            /// A correção que a perspectiva automática achou nesta foto.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub perspectiva: Perspectiva,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            pub mascaras: Vec<Mascara>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            pub textos: Vec<Texto>,
         }
 
         impl Default for Ajustes {
@@ -43,6 +61,7 @@ macro_rules! controles {
                     $($campo: 0.0,)*
                     look: 0, look_forca: 100.0, giro: 0, espelho: false, proporcao: 0,
                     corte: CropGeometry::default(), apagados: Vec::new(),
+                    pro: Valores::new(), curvas: Default::default(), perspectiva: None, mascaras: Vec::new(), textos: Vec::new(),
                 }
             }
         }
@@ -57,7 +76,7 @@ macro_rules! controles {
                     $(stringify!($campo) => Some(self.$campo),)*
                     "look_forca" => Some(self.look_forca),
                     "angulo" => Some(self.corte.angle),
-                    _ => None,
+                    _ => pro::ler(&self.pro, CONTROLES_PRO, chave),
                 }
             }
 
@@ -69,7 +88,7 @@ macro_rules! controles {
                 match chave {
                     $(stringify!($campo) => self.$campo = v.clamp($min, 100.0),)*
                     "look_forca" => self.look_forca = v.clamp(0.0, 100.0),
-                    _ => return false,
+                    _ => return pro::gravar(&mut self.pro, CONTROLES_PRO, chave, v),
                 }
                 true
             }
@@ -130,6 +149,10 @@ impl Ajustes {
         a
     }
 
+    fn de_cabeca(&self) -> bool {
+        self.pro.contains_key("espelho_v")
+    }
+
     pub fn orientacao(&self) -> Orientation {
         match self.giro % 4 {
             1 => Orientation::Rotate90,
@@ -178,7 +201,7 @@ impl Ajustes {
         let fator = (1.0 / zoom).clamp(0.05 / rw.min(rh), (maior.width() / rw).max(1.0));
         let (nw, nh) = (rw * fator, rh * fator);
         let cx = (r.x0 + r.x1) / 2.0 - dx * rw * if self.espelho { -1.0 } else { 1.0 };
-        let cy = (r.y0 + r.y1) / 2.0 - dy * rh;
+        let cy = (r.y0 + r.y1) / 2.0 - dy * rh * if self.de_cabeca() { -1.0 } else { 1.0 };
         // com a foto reta, a borda para o corte sem encolher
         let (cx, cy) = if self.corte.angle == 0.0 {
             (cx.clamp(nw / 2.0, (1.0 - nw / 2.0).max(nw / 2.0)), cy.clamp(nh / 2.0, (1.0 - nh / 2.0).max(nh / 2.0)))
@@ -202,9 +225,12 @@ impl Ajustes {
         if p.iter().any(|v| !v.is_finite()) {
             return;
         }
-        let [mut x0, y0, mut x1, y1] = p.map(|v| v.clamp(0.0, 1.0));
+        let [mut x0, mut y0, mut x1, mut y1] = p.map(|v| v.clamp(0.0, 1.0));
         if self.espelho {
             (x0, x1) = (1.0 - x1, 1.0 - x0);
+        }
+        if self.de_cabeca() {
+            (y0, y1) = (1.0 - y1, 1.0 - y0);
         }
         let r = self.corte.rect;
         let (nw, nh) = ((x1 - x0) * r.width(), (y1 - y0) * r.height());
@@ -250,6 +276,7 @@ impl Ajustes {
         s.orientation = self.orientacao();
         s.crop.geometry = self.corte;
         s.crop.flip_h = self.espelho;
+        pro::aplicar(self, &mut s);
         s
     }
 }

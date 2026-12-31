@@ -67,17 +67,18 @@ class TelaGrandeTest {
     /** Em cada ferramenta, os botões de cima, os de baixo e a foto aparecem inteiros. */
     private fun tudoCabe(prefixo: String) {
         val inteira = tela.onRoot().getBoundsInRoot()
-        for (f in listOf("Ajustar", "Looks", "Cortar", "Apagar objeto")) {
+        for (pro in listOf(false, true)) for (f in listOf("Ajustar", "Looks", "Cortar", "Apagar objeto") + if (pro) listOf("Máscaras", "Moldura") else emptyList()) {
+            if (modelo.pro != pro) tela.onNodeWithContentDescription("Modo Pro").performClick()
             tela.onNodeWithContentDescription(f).performClick()
             tela.waitForIdle()
             val foto = tela.onNodeWithTag("palco").getBoundsInRoot()
             assertTrue("$f: foto ${foto.width} x ${foto.height}", foto.width >= 280.dp && foto.height >= 200.dp)
-            for (b in listOf(tela.onNodeWithText("Salvar"), tela.onNodeWithContentDescription("Mais opções"), tela.onNodeWithContentDescription("Cortar"), tela.onNodeWithContentDescription("Apagar objeto"))) {
+            for (b in listOf(tela.onNodeWithText("Salvar"), tela.onNodeWithContentDescription("Mais opções"), tela.onNodeWithContentDescription("Modo Pro"), tela.onNodeWithContentDescription("Cortar"), tela.onNodeWithContentDescription("Apagar objeto"))) {
                 val r = b.getBoundsInRoot()
                 assertTrue("$f: $r fora de $inteira", r.left >= inteira.left && r.right <= inteira.right && r.top >= inteira.top && r.bottom <= inteira.bottom)
                 assertTrue("$f: $r em cima da foto $foto", r.right <= foto.left || r.left >= foto.right || r.bottom <= foto.top || r.top >= foto.bottom)
             }
-            print("$prefixo-${f.take(4).trim().lowercase()}")
+            print("$prefixo-${if (pro) "pro-" else ""}${f.take(4).trim().lowercase()}")
         }
     }
 
@@ -116,7 +117,7 @@ class TelaGrandeTest {
         assertTrue("a foto passa da dobra: $foto", if (vertical) foto.right <= inteira.width / 2 + 1.dp else foto.bottom <= inteira.height / 2 + 1.dp)
         assertSame(e, modelo.edicao)
         assertEquals(25f, e.estado.valor("contraste"))
-        assertEquals(Ferramenta.Apagar, e.ferramenta)
+        assertEquals(Ferramenta.Moldura, e.ferramenta)
     }
 
     @Config(qualifiers = "pt-rBR-w673dp-h841dp-port-night-xhdpi")

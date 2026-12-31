@@ -1,8 +1,9 @@
 //! A tela de edição: ajustes, corte, apagar objeto e exportar.
+use crate::pro::EstadoPro;
 use crate::trabalho::{Aviso, LADO, Oficina, Pedido};
 use crate::visual::*;
-use eframe::egui::{self, *};
-use nucleo::{Ajustes, CONTROLES, Formato, Grupo, LOOKS, ModoApagar, PROPORCOES, Sessao, Vista};
+use eframe::egui::*;
+use nucleo::{Ajustes, CONTROLES, Formato, Grupo, LOOKS, Marca, ModoApagar, PROPORCOES, Sessao, Vista};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,6 +12,8 @@ pub enum Ferramenta {
     Ajustes,
     Cortar,
     Apagar,
+    Mascaras,
+    Moldura,
 }
 
 #[derive(PartialEq, Eq)]
@@ -28,22 +31,27 @@ pub struct Editor {
     pub origem: String,
     nome: String,
     pub sessao: Sessao,
-    ferramenta: Ferramenta,
-    original: bool,
+    pub ferramenta: Ferramenta,
+    pub original: bool,
+    pub modo_pro: bool,
+    pub pro: EstadoPro,
+    pub recados: Vec<String>,
+    /// A cor da foto, para o fundo.
+    pub cor: [f32; 3],
     abertos: [bool; 3],
     tela: Option<Tela>,
     histograma: [Vec<u32>; 3],
     looks: Vec<TextureHandle>,
     looks_de: Option<Ajustes>,
     pedido: u64,
-    ultimo: Option<(Ajustes, Vista, [usize; 2], bool)>,
-    mexendo: bool,
+    ultimo: Option<(Ajustes, Vista, [usize; 2], bool, Option<Marca>, Option<bool>)>,
+    pub mexendo: bool,
     zoom: f32,
     /// Deslocamento da foto ampliada, em pontos da tela.
     desloca: Vec2,
     modo: ModoApagar,
-    pincel: f64,
-    traco: Vec<[f64; 2]>,
+    pub pincel: f64,
+    pub traco: Vec<[f64; 2]>,
     /// Traço já entregue, que fica pintado até a prévia sem o objeto chegar.
     apagando: Option<(u64, Vec<[f64; 2]>, f64, ModoApagar)>,
     guardado: Option<Ajustes>,
@@ -53,18 +61,22 @@ pub struct Editor {
     qualidade: f64,
     lado: usize,
     pub exportando: bool,
+    /// O arrasto de agora mexe numa alça, num texto ou no pincel.
+    ocupado: bool,
 }
 
-fn vista_de(f: Ferramenta, original: bool) -> Vista {
+fn vista_de(f: Ferramenta, original: bool, neutro: bool) -> Vista {
     match (original, f) {
         (true, _) => Vista::Original,
         (_, Ferramenta::Apagar) => Vista::Inteira,
+        (_, Ferramenta::Cortar | Ferramenta::Mascaras) => Vista::SemMoldura,
+        _ if neutro => Vista::SemMoldura,
         _ => Vista::Editada,
     }
 }
 
 impl Editor {
-    pub fn novo(origem: String, sessao: Sessao, ferramenta: Ferramenta) -> Editor {
+    pub fn novo(origem: String, sessao: Sessao, ferramenta: Ferramenta, modo_pro: bool) -> Editor {
         let nome = Path::new(&origem).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Editor {
             origem,
@@ -72,6 +84,10 @@ impl Editor {
             sessao,
             ferramenta,
             original: false,
+            modo_pro,
+            pro: EstadoPro::default(),
+            recados: Vec::new(),
+            cor: crate::brilho::SEM_COR,
             abertos: [true, true, false],
             tela: None,
             histograma: Default::default(),
@@ -93,6 +109,7 @@ impl Editor {
             qualidade: 92.0,
             lado: 0,
             exportando: false,
+            ocupado: false,
         }
     }
 
@@ -107,6 +124,10 @@ impl Editor {
     pub fn receber(&mut self, ctx: &Context, a: Aviso) {
         match a {
             Aviso::Previa(p) if Arc::ptr_eq(&p.foto, &self.sessao.foto) => {
+                // o vermelho que marca a máscara não é cor da foto
+                if self.ferramenta != Ferramenta::Mascaras {
+                    self.cor = crate::brilho::cor_de(&p.imagem);
+                }
                 let textura = match self.tela.take() {
                     Some(mut t) => {
                         t.textura.set(p.imagem, TextureOptions::LINEAR);
@@ -117,6 +138,12 @@ impl Editor {
                 if p.vista != Vista::Original {
                     self.histograma = p.histograma;
                 }
+                if let Some(e) = p.escopo {
+                    match &mut self.pro.escopo {
+                        Some(x) => x.set(e, TextureOptions::LINEAR),
+                        x => *x = Some(ctx.load_texture("escopo", e, TextureOptions::LINEAR)),
+                    }
+                }
                 if self.apagando.as_ref().is_some_and(|a| p.n >= a.0) {
                     self.apagando = None;
                 }
@@ -125,18 +152,36 @@ impl Editor {
             Aviso::Looks(f, m) if Arc::ptr_eq(&f, &self.sessao.foto) => {
                 self.looks = m.into_iter().enumerate().map(|(i, m)| ctx.load_texture(format!("look{i}"), m, TextureOptions::LINEAR)).collect();
             }
+            Aviso::Achado(f, c, r) if Arc::ptr_eq(&f, &self.sessao.foto) => {
+                self.pro.procurando = None;
+                self.original = false;
+                if let Err(e) = r.and_then(|m| self.sessao.fazer(c, m)) {
+                    self.recados.push(e);
+                }
+            }
+            Aviso::Preset(f, r) if Arc::ptr_eq(&f, &self.sessao.foto) => {
+                self.pro.procurando = None;
+                self.original = false;
+                match r {
+                    Ok(a) => self.sessao.aplicar_preset(a),
+                    Err(e) => self.recados.push(e),
+                }
+            }
+            Aviso::Presets(f, l) if Arc::ptr_eq(&f, &self.sessao.foto) => {
+                self.pro.presets = Some(l.into_iter().map(|(n, i)| { let x = ctx.load_texture(format!("preset {n}"), i, TextureOptions::LINEAR); (n, x) }).collect());
+            }
             _ => {}
         }
     }
 
     /// Pede uma prévia nova se algo mudou. Enquanto o controle é arrastado vai o rascunho; ao soltar, a final.
     fn pedir(&mut self, area: Vec2, ppp: f32, o: &Oficina) {
-        let vista = vista_de(self.ferramenta, self.original);
+        let vista = vista_de(self.ferramenta, self.original, self.pro.conta_gotas);
         let lado = |v: f32| ((v * ppp * self.zoom) as usize).clamp(16, LADO);
-        let novo = (self.sessao.ajustes.clone(), vista, [lado(area.x), lado(area.y)], self.mexendo);
+        let novo = (self.sessao.ajustes.clone(), vista, [lado(area.x), lado(area.y)], self.mexendo, self.sessao.marca().filter(|_| self.ferramenta == Ferramenta::Mascaras && !self.original), (self.modo_pro && !self.original).then_some(self.pro.onda));
         if self.ultimo.as_ref() != Some(&novo) {
             self.pedido += 1;
-            o.desenhar(Pedido { n: self.pedido, foto: self.sessao.foto.clone(), ajustes: novo.0.clone(), vista, tam: novo.2, rascunho: novo.3 });
+            o.desenhar(Pedido { n: self.pedido, foto: self.sessao.foto.clone(), ajustes: novo.0.clone(), vista, tam: novo.2, rascunho: novo.3, marca: novo.4, escopo: novo.5 });
             self.ultimo = Some(novo);
         }
         if !self.mexendo {
@@ -149,11 +194,12 @@ impl Editor {
         }
     }
 
-    fn trocar(&mut self, f: Ferramenta) {
+    pub fn trocar(&mut self, f: Ferramenta) {
         if self.ferramenta != f {
             self.sessao.confirmar();
             self.ferramenta = f;
             self.original = false;
+            self.pro.conta_gotas = false;
             self.traco.clear();
             self.zoom = 1.0;
             self.desloca = Vec2::ZERO;
@@ -161,7 +207,7 @@ impl Editor {
     }
 
     fn teclas(&mut self, ui: &Ui) -> Saida {
-        if self.exportar {
+        if self.exportar || self.janela_aberta() || self.pro.procurando.is_some() || ui.ctx().text_edit_focused() {
             return Saida::Nada;
         }
         let (volta, refaz, exporta, esc) = ui.input_mut(|i| {
@@ -180,6 +226,8 @@ impl Editor {
         if esc {
             if !self.traco.is_empty() {
                 self.traco.clear();
+            } else if self.pro.conta_gotas {
+                self.pro.conta_gotas = false;
             } else if self.ferramenta != Ferramenta::Ajustes {
                 self.trocar(Ferramenta::Ajustes);
             } else {
@@ -201,6 +249,8 @@ impl Editor {
         // o painel vem antes: ele diz se há um controle sendo arrastado
         ui.scope_builder(UiBuilder::new().max_rect(painel), |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.ferramenta {
+                f if self.modo_pro && f != Ferramenta::Apagar => self.painel_pro(ui, t, o),
+                Ferramenta::Mascaras | Ferramenta::Moldura => {}
                 Ferramenta::Ajustes => self.ajustes(ui, t),
                 Ferramenta::Cortar => self.cortar(ui, t),
                 Ferramenta::Apagar => self.apagar(ui, t),
@@ -212,8 +262,9 @@ impl Editor {
         if tira > 0.0 {
             let faixa = Rect::from_min_max(pos2(baixo.left(), palco.bottom() + 10.0), pos2(palco.right(), r.bottom()));
             ui.painter().rect_filled(faixa, 22.0, t.cartao);
-            ui.scope_builder(UiBuilder::new().max_rect(faixa.shrink2(vec2(10.0, 8.0))), |ui| self.tira(ui, t));
+            ui.scope_builder(UiBuilder::new().max_rect(faixa.shrink2(vec2(10.0, 8.0))), |ui| self.tira(ui, t, o));
         }
+        self.janelas_pro(ui.ctx(), t, o);
         if self.exportar {
             self.janela_exportar(ui.ctx(), t, o);
         }
@@ -233,7 +284,16 @@ impl Editor {
 
     fn barra(&mut self, ui: &mut Ui, t: &Tema) {
         ui.spacing_mut().item_spacing.x = 2.0;
-        for (ic, nome, f) in [("luz", "Ajustes", Ferramenta::Ajustes), ("cortar", "Cortar", Ferramenta::Cortar), ("apagar", "Apagar objeto", Ferramenta::Apagar)] {
+        let curta = ui.available_width() < 960.0;
+        let todas = [("luz", "Ajustes", Ferramenta::Ajustes), ("cortar", "Cortar", Ferramenta::Cortar), ("apagar", "Apagar objeto", Ferramenta::Apagar), ("mascara", "Máscaras", Ferramenta::Mascaras), ("moldura", "Moldura", Ferramenta::Moldura)];
+        for (ic, nome, f) in todas.into_iter().take(if self.modo_pro { 5 } else { 3 }) {
+            if self.modo_pro && curta {
+                // janela estreita: só os ícones, com o nome ao parar o ponteiro
+                if redondo(ui, t, ic, nome, 40.0, self.ferramenta == f, true).clicked() {
+                    self.trocar(f);
+                }
+                continue;
+            }
             let sim = self.ferramenta == f;
             let (fundo, cor) = if sim { (Color32::WHITE, Color32::BLACK) } else { (Color32::TRANSPARENT, t.texto) };
             if pilula(ui, ic, nome, normal(13.0), vec2(0.0, 40.0), fundo, cor, t, Some(sim)).clicked() {
@@ -244,14 +304,19 @@ impl Editor {
         let (l, _) = ui.allocate_exact_size(vec2(1.0, 24.0), Sense::hover());
         ui.painter().rect_filled(l, 0.0, t.trilha);
         ui.add_space(6.0);
-        if redondo(ui, t, "desfazer", "Desfazer (Ctrl+Z)", 40.0, false, self.sessao.pode_desfazer()).clicked() {
+        if redondo(ui, t, "desfazer", "Desfazer (Ctrl+Z)", 40.0, false, self.sessao.pode_desfazer() && self.pro.procurando.is_none()).clicked() {
             self.sessao.desfazer();
         }
-        if redondo(ui, t, "refazer", "Refazer (Ctrl+Y)", 40.0, false, self.sessao.pode_refazer()).clicked() {
+        if redondo(ui, t, "refazer", "Refazer (Ctrl+Y)", 40.0, false, self.sessao.pode_refazer() && self.pro.procurando.is_none()).clicked() {
             self.sessao.refazer();
         }
         if redondo(ui, t, "comparar", "Ver como era", 40.0, self.original, true).clicked() {
             self.original = !self.original;
+        }
+        ui.add_space(6.0);
+        let (fundo, cor) = if self.modo_pro { (Color32::from_rgb(0xFF, 0xD0, 0x3B), Color32::BLACK) } else { (t.alto, t.texto) };
+        if pilula(ui, "", "Pro", forte(13.0), vec2(56.0, 34.0), fundo, cor, t, Some(self.modo_pro)).on_hover_text("Ferramentas avançadas").clicked() {
+            self.trocar_pro();
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if pilula(ui, "", "Exportar", forte(13.0), vec2(0.0, 40.0), t.destaque, t.sobre, t, None).on_hover_text("Ctrl+E").clicked() {
@@ -264,7 +329,7 @@ impl Editor {
     }
 
     /// Um controle do painel, já ligado ao histórico.
-    fn controle(&mut self, ui: &mut Ui, t: &Tema, chave: &str, nome: &str, faixa: [f64; 2], padrao: f64, unidade: &str) {
+    pub fn controle(&mut self, ui: &mut Ui, t: &Tema, chave: &str, nome: &str, faixa: [f64; 2], padrao: f64, unidade: &str) {
         let mut v = self.sessao.ajustes.valor(chave).unwrap_or(0.0);
         let texto = if faixa[0] < 0.0 && v > 0.0 { format!("+{v:.0}{unidade}") } else { format!("{v:.0}{unidade}") };
         let (mudou, fim) = deslizante(ui, t, nome, &mut v, faixa, padrao, texto);
@@ -307,7 +372,7 @@ impl Editor {
         }
     }
 
-    fn cortar(&mut self, ui: &mut Ui, t: &Tema) {
+    pub fn cortar(&mut self, ui: &mut Ui, t: &Tema) {
         cartao(ui, t, |ui| {
             ui.label(RichText::new("Proporção").font(forte(15.0)));
             let w = (ui.available_width() - 8.0) / 2.0;
@@ -368,34 +433,36 @@ impl Editor {
         });
     }
 
-    fn tira(&mut self, ui: &mut Ui, t: &Tema) {
-        ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (i, (nome, _)) in LOOKS.iter().enumerate() {
-                    let sim = self.sessao.ajustes.look == i;
-                    let (r, resp) = ui.allocate_exact_size(vec2(90.0, 78.0), Sense::click());
-                    let q = Rect::from_min_size(r.min, vec2(90.0, 58.0));
-                    ui.painter().rect_filled(q, 12.0, t.alto);
-                    if let Some(x) = self.looks.get(i) {
-                        let s = x.size_vec2();
-                        Image::from_texture(x).uv(preencher(q.size(), s.x, s.y)).corner_radius(12).paint_at(ui, q);
-                    }
-                    if sim || resp.has_focus() {
-                        ui.painter().rect_stroke(q, 12.0, Stroke::new(3.0, t.destaque), StrokeKind::Inside);
-                    }
-                    ui.painter().text(pos2(q.center().x, r.bottom()), Align2::CENTER_BOTTOM, nome, if sim { forte(12.0) } else { normal(12.0) }, if sim { t.texto } else { t.sub });
-                    resp.widget_info(|| WidgetInfo::selected(accesskit::Role::Button, true, sim, *nome));
-                    if resp.clicked() {
-                        self.sessao.escolher_look(i);
-                        self.original = false;
+    fn tira(&mut self, ui: &mut Ui, t: &Tema, o: &Oficina) {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(118.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (nome, meus) in [("Looks", false), ("Meus presets", true)] {
+                    if opcao(ui, t, "", nome, vec2(118.0, 36.0), self.pro.meus == meus).clicked() {
+                        self.pro.meus = meus;
                     }
                 }
+            });
+            ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    if self.pro.meus {
+                        self.meus_presets(ui, t, o);
+                        return;
+                    }
+                    for (i, (nome, _)) in LOOKS.iter().enumerate() {
+                        if Self::quadro(ui, t, nome, self.looks.get(i), "", self.sessao.ajustes.look == i).clicked() {
+                            self.sessao.escolher_look(i);
+                            self.original = false;
+                        }
+                    }
+                });
             });
         });
     }
 
     fn palco(&mut self, ui: &mut Ui, t: &Tema, quadro: Rect, o: &Oficina) {
-        ui.painter().rect_filled(quadro, 26.0, Color32::from_rgb(0x12, 0x12, 0x12));
+        ui.painter().rect_filled(quadro, 26.0, Color32::from_black_alpha(110));
         let area = quadro.shrink(14.0);
         let resp = ui.interact(quadro, ui.scope_id().with("palco"), Sense::click_and_drag());
         let livre = self.ferramenta != Ferramenta::Cortar;
@@ -416,7 +483,8 @@ impl Editor {
                     self.desloca -= d * (self.zoom / antes - 1.0);
                 }
             }
-            let arrasta = resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) || (self.ferramenta == Ferramenta::Ajustes && resp.dragged());
+            let anda = self.ferramenta != Ferramenta::Apagar && !self.ocupado && resp.dragged();
+            let arrasta = resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) || anda;
             if arrasta {
                 self.desloca += resp.drag_delta();
             }
@@ -458,12 +526,13 @@ impl Editor {
             }
             // só pinta quando a foto na tela já é a inteira: a posição do traço depende disso
             Ferramenta::Apagar if vista == Vista::Inteira => self.pintar(ui, &p, &resp, foto),
-            _ => {}
+            Ferramenta::Apagar => {}
+            _ => self.ocupado = self.palco_pro(ui, &p, &resp, foto, vista, o),
         }
-        if self.apagando.is_some() {
+        if let Some(texto) = self.pro.procurando.or(self.apagando.is_some().then_some("Apagando…")) {
             let r = Rect::from_center_size(pos2(quadro.center().x, quadro.top() + 34.0), vec2(118.0, 36.0));
             ui.painter().rect_filled(r, 18.0, t.alto);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "Apagando…", normal(13.0), t.texto);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, texto, normal(13.0), t.texto);
         }
         self.pedir(area.size(), ui.pixels_per_point(), o);
     }
@@ -522,9 +591,7 @@ impl Editor {
     }
 
     fn janela_exportar(&mut self, ctx: &Context, t: &Tema, o: &Oficina) {
-        let quadro = egui::Frame::new().fill(t.foco).corner_radius(28).inner_margin(24);
-        let r = Modal::new(Id::unique("exportar")).frame(quadro).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let r = crate::vidro::janela(ctx, t, "exportar", 380.0, |ui| {
             ui.label(RichText::new("Exportar foto").font(forte(18.0)));
             ui.add_space(6.0);
             ui.label(RichText::new("Formato").color(t.sub));

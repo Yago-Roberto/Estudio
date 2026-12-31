@@ -2,16 +2,23 @@
 
 Editor de fotos e de vídeo para Android e Windows, grátis e sem internet.
 
-- Fotos: ajustes, looks, corte e apagador de objetos.
+- Fotos, modo Simples: ajustes, looks, corte e apagador de objetos.
+- Fotos, modo Pro (botão "Pro" no alto): histograma e forma de onda; curva de tons; mistura e gradação de
+  cores; nitidez e ruído; correção de lente; efeitos; desfoque de lente; perspectiva; molduras e textos. Máscaras de
+  assunto, céu, objeto, pele, pincel, linear, radial, cor e luminância.
+- Presets: guarda os ajustes com um nome e aplica em outra foto. As máscaras de assunto e de céu são procuradas de novo na
+  foto nova; o corte, os trechos apagados e o que foi pintado à mão não vão junto.
 - Vídeo: fila de vídeos e fotos, faixas de som e de texto, dividir, aparar, reordenar, velocidade, volume, subida e
   descida do som, passagem pelo preto, cor e looks, formatos de tela, desfazer, e MP4 em 720p, 1080p ou 4K.
 
-Ainda não há fusão entre clipes, imagem sobre imagem nem estabilização. Vídeo HDR é convertido para SDR no Android.
+Ainda não há fusão entre clipes, imagem sobre imagem, estabilização nem modo Pro no vídeo. Vídeo HDR é convertido para
+SDR no Android.
 
-O editor de fotos de hoje é o modo Simples. O modo Pro é a próxima etapa, com o Brightloom como referência: histograma e forma de onda, curva de tons
-(RGB, por canal e paramétrica), mistura de cores, gradação de cores, nitidez e ruído completos, correção de lente,
-efeitos (vinheta, grão, brilho difuso, luz vazada, desfoque), máscaras (pincel, linear, radial, céu, pessoa, luminância,
-cor, pele, objeto, fundo desfocado), perspectiva, moldura e texto.
+O assunto da foto é achado no próprio aparelho, com a rede U²-Net pequena (Apache-2.0), convertida por
+`scripts/modelo.py` para `nucleo/modelo/`.
+
+Menus e janelas são de vidro fosco, como na One UI (`Vidro.kt` e `vidro.rs`), e o fundo dos editores tem um brilho com a
+cor da imagem (`Brilho.kt` e `brilho.rs`).
 
 - `nucleo/`: o motor em Rust, sobre o LightCraft (MIT/Apache-2.0), usado pelos dois apps. A montagem do
   vídeo (`filme.rs`) e a tabela de cor (`lut.rs`) também ficam aqui, para os dois apps darem o mesmo resultado.

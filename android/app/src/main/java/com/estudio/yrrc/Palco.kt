@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -53,7 +55,7 @@ import kotlin.math.roundToInt
 
 /** A foto e os gestos: pinça amplia, segurar mostra o original, no corte arrasta a foto ou as alças, no apagador pinta. */
 @Composable
-fun Palco(e: Edicao, modo: Int, pincel: Float, mod: Modifier) = BoxWithConstraints(mod.clipToBounds(), Alignment.Center) {
+fun Palco(e: Edicao, modo: Int, pincel: Float, apaga: Boolean, pro: Boolean, mod: Modifier) = BoxWithConstraints(mod.clipToBounds(), Alignment.Center) {
     val d = LocalDensity.current
     val margem = with(d) { (if (e.ferramenta == Ferramenta.Cortar) 20.dp else 8.dp).toPx() }
     val area = Size(constraints.maxWidth - margem * 2, constraints.maxHeight - margem * 2)
@@ -63,7 +65,8 @@ fun Palco(e: Edicao, modo: Int, pincel: Float, mod: Modifier) = BoxWithConstrain
     /** Alças sendo puxadas: o pedaço da foto que vai ficar, de 0 a 1. */
     var pedaco by remember(e.ferramenta) { mutableStateOf<Rect?>(null) }
     LaunchedEffect(area, zoom, e) { e.tamanho((area.width * zoom).roundToInt(), (area.height * zoom).roundToInt()) }
-    LaunchedEffect(e.apagando) { if (!e.apagando) traco = emptyList() }
+    LaunchedEffect(e.apagando, e.procurando) { if (!e.apagando && e.procurando == null) traco = emptyList() }
+    val apagaAgora by rememberUpdatedState(apaga)
     // a foto nova chegou com o corte feito
     LaunchedEffect(e.imagem) { pedaco = null }
 
@@ -98,6 +101,45 @@ fun Palco(e: Edicao, modo: Int, pincel: Float, mod: Modifier) = BoxWithConstrain
                 val dedo = awaitFirstDown()
                 val f = fotoAgora
                 fun naFoto(p: Offset) = Offset((p.x - f.left) / f.width, (p.y - f.top) / f.height)
+                val mascara = e.estado.aberta?.tipo?.takeIf { e.ferramenta == Ferramenta.Mascaras && e.vista == Motor.SEM_MOLDURA && e.procurando == null }
+                val amplia = { ev: PointerEvent -> ampliar(ev.calculateCentroid().takeIf { it != Offset.Unspecified } ?: centro, ev.calculatePan(), ev.calculateZoom()) }
+                val dentro = f.contains(dedo.position)
+                if (e.contaGotas) {
+                    if (arrastar(amplia) { } && dentro && e.vista == Motor.SEM_MOLDURA) naFoto(dedo.position).let { e.pro("neutro", "x" to it.x, "y" to it.y); e.pedirCinza(false) }
+                    return@awaitEachGesture
+                }
+                if (mascara == "cor") {
+                    if (arrastar(amplia) { } && dentro) naFoto(dedo.position).let { e.pro("mascara_cor", "x" to it.x, "y" to it.y) }
+                    return@awaitEachGesture
+                }
+                if (mascara == "pincel" || mascara == "objeto") {
+                    val pontos = mutableListOf(naFoto(dedo.position))
+                    traco = pontos.toList()
+                    val um = arrastar(amplia) { pontos += naFoto(it); traco = pontos.toList() }
+                    if (um && mascara == "pincel") e.pro("mascara_traco", "pontos" to e.emJson(pontos), "raio" to raioAgora / maxOf(f.width, f.height), "apaga" to apagaAgora)
+                    if (um && mascara == "objeto" && pontos.size > 4) e.volta(pontos) else traco = emptyList()
+                    return@awaitEachGesture
+                }
+                if (mascara == "linear" || mascara == "radial") {
+                    val i = e.estado.pegas.indices.minByOrNull { (naTela(f, e.estado.pegas[it]) - dedo.position).getDistance() } ?: 0
+                    if ((naTela(f, e.estado.pegas[i]) - dedo.position).getDistance() < 40.dp.toPx()) {
+                        arrastar(amplia) { p -> naFoto(p).let { e.pro("mascara_pega", "i" to i, "x" to it.x, "y" to it.y, vivo = true) } }
+                        e.soltar()
+                        return@awaitEachGesture
+                    }
+                }
+                if (e.ferramenta == Ferramenta.Moldura && e.vista == Motor.EDITADA) {
+                    val q = naFoto(dedo.position)
+                    val folga = 14.dp.toPx() / f.width
+                    val i = e.estado.textos.indexOfLast { abs(q.x - it.x) < it.caixa.x + folga && abs(q.y - it.y) < it.caixa.y + folga * f.width / f.height }
+                    if (i >= 0) {
+                        e.texto = i
+                        val t = e.estado.textos[i]
+                        arrastar(amplia) { p -> naFoto(p).let { e.pro("texto_mudar", "i" to i, "texto" to t.json(x = t.x + it.x - q.x, y = t.y + it.y - q.y), vivo = true) } }
+                        e.soltar()
+                        return@awaitEachGesture
+                    }
+                }
                 when (e.ferramenta) {
                     Ferramenta.Apagar -> {
                         val pode = !e.apagando && e.vista == Motor.INTEIRA
@@ -173,9 +215,55 @@ fun Palco(e: Edicao, modo: Int, pincel: Float, mod: Modifier) = BoxWithConstrain
     ) {
         drawImage(img, dstOffset = IntOffset(foto.left.roundToInt(), foto.top.roundToInt()), dstSize = IntSize(foto.width.roundToInt(), foto.height.roundToInt()), filterQuality = FilterQuality.Medium)
         if (e.ferramenta == Ferramenta.Cortar) moldura(foto, pedaco ?: Rect(0f, 0f, 1f, 1f), e.estado.proporcao == 0)
-        if (traco.isNotEmpty()) pintura(foto, traco, modo, raio)
+        if (traco.isNotEmpty()) pintura(foto, traco, if (e.ferramenta == Ferramenta.Mascaras) (if (e.estado.aberta?.tipo == "objeto") 1 else 0) else modo, raio)
+        if (e.ferramenta == Ferramenta.Mascaras && e.vista == Motor.SEM_MOLDURA) alcas(foto, e.estado)
+        if (e.ferramenta == Ferramenta.Moldura && e.vista == Motor.EDITADA) e.estado.textos.getOrNull(e.texto)?.let {
+            val c = Size(it.caixa.x * 2 * foto.width + 16.dp.toPx(), it.caixa.y * 2 * foto.height + 8.dp.toPx())
+            drawRoundRect(Amarelo, naTela(foto, Offset(it.x, it.y)) - Offset(c.width / 2, c.height / 2), c, androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()), Stroke(1.5.dp.toPx()))
+        }
     }
-    if (e.apagando) Text("Apagando…", Modifier.align(Alignment.TopCenter).padding(12.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xE6303030)).padding(16.dp, 8.dp), Color.White, fontSize = 14.sp)
+    if (pro && e.ferramenta == Ferramenta.Ajustar) Escopo(e, Modifier.align(Alignment.TopStart).padding(12.dp))
+    (e.procurando ?: "Apagando…".takeIf { e.apagando })?.let { Text(it, Modifier.align(Alignment.TopCenter).padding(12.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xE6303030)).padding(16.dp, 8.dp), Color.White, fontSize = 14.sp) }
+}
+
+/** Um dedo age na foto; dois ampliam, e aí nada foi feito. Devolve se foi um só. */
+private suspend fun AwaitPointerEventScope.arrastar(ampliar: (PointerEvent) -> Unit, mexer: (Offset) -> Unit): Boolean {
+    var dois = false
+    while (true) {
+        val ev = awaitPointerEvent()
+        if (ev.changes.count { it.pressed } > 1) dois = true
+        if (dois) ampliar(ev)
+        else ev.changes.first().let { c -> if (c.positionChanged()) { c.historical.forEach { mexer(it.position) }; mexer(c.position) } }
+        ev.changes.forEach { it.consume() }
+        if (ev.changes.none { it.pressed }) return !dois
+    }
+}
+
+private fun naTela(f: Rect, p: Offset) = Offset(f.left + p.x * f.width, f.top + p.y * f.height)
+
+/** As alças da máscara linear ou radial. */
+private fun DrawScope.alcas(f: Rect, s: Estado) {
+    val p = s.pegas.map { naTela(f, it) }
+    if (p.size < 2) return
+    val fio = Stroke(1.6.dp.toPx())
+    if (p.size == 2) {
+        val d = p[1] - p[0]
+        val n = Offset(-d.y, d.x) / d.getDistance().coerceAtLeast(1f) * (f.width + f.height)
+        for ((q, a) in listOf(p[0] to 1f, p[1] to 0.45f)) drawLine(Color.White.copy(alpha = a), q - n, q + n, fio.width)
+        drawLine(Color.White, p[0], p[1], fio.width)
+    } else {
+        val volta = Path()
+        for (k in 0..64) {
+            val a = k * Math.PI.toFloat() / 32
+            val q = p[0] + (p[1] - p[0]) * kotlin.math.cos(a) + (p[2] - p[0]) * kotlin.math.sin(a)
+            if (k == 0) volta.moveTo(q.x, q.y) else volta.lineTo(q.x, q.y)
+        }
+        drawPath(volta, Color.White, style = fio)
+    }
+    p.forEachIndexed { i, q ->
+        drawCircle(Color.Black.copy(alpha = 0.5f), 11.dp.toPx(), q)
+        drawCircle(if (i == 0) Color.White else Amarelo, 9.dp.toPx(), q)
+    }
 }
 
 private fun DrawScope.moldura(f: Rect, p: Rect, alcas: Boolean) {

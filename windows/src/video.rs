@@ -38,6 +38,8 @@ pub struct EditorVideo {
     tocador: Tocador,
     escolhido: Option<u64>,
     tela: Option<TextureHandle>,
+    /// A cor do primeiro quadro, para o fundo.
+    pub cor: [f32; 3],
     /// Filme que o tocador já recebeu.
     mostrado: Option<Filme>,
     guardado: Option<Filme>,
@@ -71,7 +73,7 @@ impl EditorVideo {
             escolhido: None,
             montagem: Montagem::nova(filme),
             tocador: Tocador::novo(ctx, pasta),
-            tela: None, mostrado: None, mudou_em: 0.0, px: 60.0, rolagem: 0.0, ajustar: true, arrasto: None,
+            tela: None, cor: crate::brilho::SEM_COR, mostrado: None, mudou_em: 0.0, px: 60.0, rolagem: 0.0, ajustar: true, arrasto: None,
             miniaturas: HashMap::new(), pedidas: HashSet::new(), ondas: HashMap::new(), esperando: 0, escolhendo: false, abertos: [true, true, false],
             exportar: false, menor: 1080, recados: Vec::new(), gravou: false,
         }
@@ -155,6 +157,9 @@ impl EditorVideo {
                     }
                 }
                 AvisoVideo::Miniatura(c, em, i) => {
+                    if self.miniaturas.is_empty() {
+                        self.cor = crate::brilho::cor_de(&i);
+                    }
                     let t = ctx.load_texture(format!("mini{em}"), i, TextureOptions::LINEAR);
                     self.miniaturas.insert((c, em), t);
                 }
@@ -400,7 +405,7 @@ impl EditorVideo {
     }
 
     fn palco(&mut self, ui: &mut Ui, t: &Tema, quadro: Rect) {
-        ui.painter().rect_filled(quadro, 26.0, Color32::from_rgb(0x12, 0x12, 0x12));
+        ui.painter().rect_filled(quadro, 26.0, Color32::from_black_alpha(110));
         let f = self.montagem.filme();
         if f.duracao() == 0 {
             let r = Rect::from_center_size(quadro.center() + vec2(0.0, 26.0), vec2(190.0, 44.0));
@@ -880,9 +885,7 @@ impl EditorVideo {
     }
 
     fn janela_exportar(&mut self, ctx: &Context, t: &Tema) {
-        let quadro = egui::Frame::new().fill(t.foco).corner_radius(28).inner_margin(24);
-        let r = Modal::new(Id::unique("exportar-video")).frame(quadro).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let r = crate::vidro::janela(ctx, t, "exportar-video", 380.0, |ui| {
             ui.label(RichText::new("Exportar vídeo").font(forte(18.0)));
             ui.add_space(6.0);
             if let Some(p) = self.tocador.progresso.clone() {

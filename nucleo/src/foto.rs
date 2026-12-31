@@ -1,7 +1,8 @@
 use crate::remendo::Remendo;
-use crate::{Ajustes, Apagado, Resultado};
+use crate::{Ajustes, Apagado, Resultado, efeitos, moldura};
 use lightcraft_codecs::{self as codecs, ChromaSubsampling, DecodeOptions, EncodeImage, EncodeMeta};
 use lightcraft_geom::{Orientation, Point};
+use lightcraft_pipeline::visualize::{MaskView, Overlay};
 use lightcraft_pipeline::{self as motor, Downscale, Quality, RenderRequest, SourceInfo, StageCache};
 use lightcraft_raster::resample::{Filter, fit};
 use lightcraft_raster::{Rgb32f, Rgba8};
@@ -22,6 +23,17 @@ pub enum Vista {
     Original,
     /// Editada e sem o corte, para apagar em qualquer canto.
     Inteira,
+    /// Editada e com o corte, mas sem moldura nem texto: a posição do dedo vale na foto.
+    SemMoldura,
+}
+
+/// Uma máscara desenhada por cima da prévia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marca {
+    /// Número da máscara na lista.
+    pub mascara: usize,
+    /// 1 em vermelho, 2 em preto e branco, 3 só o que ela pega.
+    pub modo: u8,
 }
 
 pub struct Previa {
@@ -73,6 +85,16 @@ impl Foto {
 
     /// Tamanho da foto exportada com esses ajustes, sem reduzir.
     pub fn tamanho_final(&self, a: &Ajustes) -> (usize, usize) {
+        let (w, h) = self.tamanho_cortada(a);
+        if !moldura::tem(a) {
+            return (w, h);
+        }
+        let l = moldura::lugar(a, w as f64, h as f64);
+        (l.w.round() as usize, l.h.round() as usize)
+    }
+
+    /// Só a foto cortada, sem a moldura.
+    fn tamanho_cortada(&self, a: &Ajustes) -> (usize, usize) {
         let (w, h) = motor::native_output_size(self.largura, self.altura, &a.para_motor(&self.info));
         (w.round().max(1.0) as usize, h.round().max(1.0) as usize)
     }
@@ -114,6 +136,10 @@ impl Foto {
 
     /// Desenha para caber em `w` × `h`. `rascunho` é mais rápido, para usar enquanto o dedo arrasta.
     pub fn previa(&self, a: &Ajustes, vista: Vista, w: usize, h: usize, rascunho: bool) -> Previa {
+        self.previa_com(a, vista, w, h, rascunho, None)
+    }
+
+    pub fn previa_com(&self, a: &Ajustes, vista: Vista, w: usize, h: usize, rascunho: bool, marca: Option<Marca>) -> Previa {
         let base;
         let a = if vista == Vista::Original {
             base = Ajustes { giro: a.giro, espelho: a.espelho, proporcao: a.proporcao, corte: a.corte, ..Default::default() };
@@ -122,18 +148,39 @@ impl Foto {
             a
         };
         let s = a.para_motor(&self.info);
-        let mut req = RenderRequest::fit(w.clamp(16, 8192), h.clamp(16, 8192));
+        let (mut w, mut h) = (w.clamp(16, 8192), h.clamp(16, 8192));
+        let com_moldura = vista == Vista::Editada && moldura::tem(a);
+        if com_moldura {
+            // sobra para a foto o que a moldura não ocupa
+            let (fw, fh) = self.tamanho_cortada(a);
+            let l = moldura::lugar(a, fw as f64, fh as f64);
+            let k = (w as f64 / l.w).min(h as f64 / l.h);
+            (w, h) = (((l.fw * k) as usize).max(4), ((l.fh * k) as usize).max(4));
+        }
+        let mut req = RenderRequest::fit(w, h);
+        if let Some(m) = marca.filter(|m| m.modo > 0 && m.mascara < a.mascaras.len()) {
+            let view = [MaskView::Color, MaskView::WhiteOnBlack, MaskView::ImageOnBlack][(m.modo as usize - 1).min(2)];
+            req.overlay = Overlay::Mask { id: crate::pro::dona(&a.mascaras, m.mascara) as u16 + 1, view, color: [255, 59, 48], opacity: 55 };
+        }
         req.apply_crop = vista != Vista::Inteira;
         if rascunho {
             req.quality = Quality::Draft;
         }
         let r = motor::render_cached(&self.sem_apagados(&a.apagados), &self.info, &s, &req, &self.cache);
-        Previa { largura: r.image.width, altura: r.image.height, pixels: r.image.data, histograma: [r.histogram.r, r.histogram.g, r.histogram.b] }
+        let mut img = r.image;
+        if vista != Vista::Inteira && req.overlay == Overlay::None {
+            efeitos::aplicar(&mut img, a);
+        }
+        if com_moldura {
+            img = moldura::aplicar(img, a, self.data().as_deref());
+        }
+        Previa { largura: img.width, altura: img.height, pixels: img.data, histograma: [r.histogram.r, r.histogram.g, r.histogram.b] }
     }
 
     /// Uma cópia pequena com os ajustes, sem os trechos apagados: para mostrar os looks lado a lado.
     pub fn miniatura(&self, a: &Ajustes, lado: usize) -> Previa {
-        let r = motor::render(&self.mini, &self.info, &a.para_motor(&self.info), &RenderRequest::fit(lado, lado));
+        let mut r = motor::render(&self.mini, &self.info, &a.para_motor(&self.info), &RenderRequest::fit(lado, lado));
+        efeitos::aplicar(&mut r.image, a);
         Previa { largura: r.image.width, altura: r.image.height, pixels: r.image.data, histograma: [r.histogram.r, r.histogram.g, r.histogram.b] }
     }
 
@@ -146,10 +193,106 @@ impl Foto {
     /// De um ponto da prévia (0 a 1 em cada direção) para o ponto da foto sem corte.
     pub fn ponto(&self, a: &Ajustes, vista: Vista, x: f64, y: f64) -> [f64; 2] {
         let f = motor::frame_for(&self.tela, &self.info, &a.para_motor(&self.info), vista != Vista::Inteira);
-        let p = f.out_to_norm(1000, 1000).apply(Point::new(x * 1000.0, y * 1000.0));
+        // com a perspectiva corrigida, o ponto volta para onde estava antes da correção
+        let p = f.for_mask(true).out_to_mask(1000, 1000).apply(Point::new(x * 1000.0, y * 1000.0));
         // o motor responde na foto já girada; o que é guardado fica na foto como veio da câmera
         let p = motor::redeye::oriented_to_source(a.orientacao(), p);
         [p.x, p.y]
+    }
+
+    /// O contrário de [`Self::ponto`]: onde um ponto da foto aparece na prévia (0 a 1; pode cair fora dela).
+    pub fn na_previa(&self, a: &Ajustes, vista: Vista, p: [f64; 2]) -> [f64; 2] {
+        let f = motor::frame_for(&self.tela, &self.info, &a.para_motor(&self.info), vista != Vista::Inteira);
+        let (x, y) = a.orientacao().map(p[0], p[1], 1.0, 1.0);
+        match f.for_mask(true).mask_to_out(1000, 1000)(Point::new(x, y)) {
+            Some(p) => [p.x / 1000.0, p.y / 1000.0],
+            None => p,
+        }
+    }
+
+    /// A cor da foto nesse ponto da prévia sem moldura, do jeito que a máscara de cor compara.
+    pub(crate) fn cor_em(&self, a: &Ajustes, x: f64, y: f64) -> Option<[f64; 3]> {
+        let s = a.para_motor(&self.info);
+        let f = motor::frame_for(&self.tela, &self.info, &s, true);
+        let p = f.out_to_norm(1000, 1000).apply(Point::new(x * 1000.0, y * 1000.0));
+        motor::color_range_sample(&self.sem_apagados(&a.apagados), &self.info, &s, &RenderRequest::fit(800, 800), p)
+    }
+
+    /// Temperatura e matiz que deixam cinza a cor desse ponto da prévia sem moldura.
+    pub(crate) fn neutro(&self, a: &Ajustes, x: f64, y: f64) -> Option<[f64; 2]> {
+        let [u, v] = self.ponto(a, Vista::SemMoldura, x, y);
+        let (w, h) = (self.tela.width, self.tela.height);
+        let (cx, cy) = ((u * w as f64) as isize, (v * h as f64) as isize);
+        let mut soma = [0f32; 4];
+        for y in cy - 3..=cy + 3 {
+            for x in cx - 3..=cx + 3 {
+                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+                    let p = self.tela.data[y as usize * w + x as usize];
+                    (0..3).for_each(|c| soma[c] += p[c]);
+                    soma[3] += 1.0;
+                }
+            }
+        }
+        if soma[3] == 0.0 {
+            return None;
+        }
+        let cor = [soma[0], soma[1], soma[2]].map(|v| v / soma[3]);
+        // no preto não há cor para medir
+        let k = cor.iter().copied().fold(0.0, f32::max);
+        if k < 0.004 {
+            return None;
+        }
+        let amostra = Rgb32f { width: 4, height: 4, data: vec![cor.map(|v| v / k * 0.35); 16] };
+        let desvio = |t: f64, m: f64| {
+            let a = Ajustes { temperatura: t, matiz: m, ..Default::default() };
+            let p = motor::render(&amostra, &self.info, &a.para_motor(&self.info), &RenderRequest::exact(4, 4)).image.data[5].map(|v| v as f64);
+            (p[0] - p[1]).powi(2) + (p[2] - p[1]).powi(2)
+        };
+        // aproxima em passos cada vez menores
+        let (mut melhor, mut em, mut passo) = (desvio(0.0, 0.0), [0f64; 2], 32.0);
+        while passo >= 1.0 {
+            let mut mudou = false;
+            for (dt, dm) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)] {
+                let q = [(em[0] + dt * passo).clamp(-100.0, 100.0), (em[1] + dm * passo).clamp(-100.0, 100.0)];
+                let d = desvio(q[0], q[1]);
+                if d < melhor {
+                    (melhor, em, mudou) = (d, q, true);
+                }
+            }
+            if !mudou {
+                passo /= 2.0;
+            }
+        }
+        Some(em)
+    }
+
+    /// Quantos graus girar para o horizonte ou os prédios ficarem retos.
+    pub(crate) fn nivel(&self, a: &Ajustes) -> Option<f64> {
+        let a = Ajustes { giro: a.giro, ..Default::default() };
+        motor::upright::level_degrees(&self.tela, &self.info, &a.para_motor(&self.info))
+    }
+
+    pub(crate) fn perspectiva(&self, a: &Ajustes, modo: f64) -> crate::pro::Perspectiva {
+        let modo = crate::pro::modo_perspectiva(modo);
+        let a = Ajustes { giro: a.giro, ..Default::default() };
+        let h = motor::upright::auto_transform(&self.tela, &self.info, &a.para_motor(&self.info), modo);
+        (h != lightcraft_geom::Homography::IDENTITY).then_some(h)
+    }
+
+    /// O dia em que a foto foi tirada, se a câmera anotou, como as máquinas de filme escreviam.
+    pub fn data(&self) -> Option<String> {
+        let e = self.exif.as_deref()?;
+        // o EXIF guarda "AAAA:MM:DD HH:MM:SS" em até três campos; o mais antigo é o da foto
+        let datas = e.windows(19).filter(|j| j.iter().enumerate().all(|(i, b)| if [4, 7, 13, 16].contains(&i) { *b == b':' } else if i == 10 { *b == b' ' } else { b.is_ascii_digit() }));
+        let d = datas.filter(|d| &d[..4] > b"1900").min()?;
+        let t = |r: std::ops::Range<usize>| String::from_utf8_lossy(&d[r]).into_owned();
+        Some(format!("{} {} '{}", t(8..10), t(5..7), t(2..4)))
+    }
+
+    /// Meia largura e meia altura de um texto na imagem pronta, em frações dela.
+    pub fn caixa_texto(&self, a: &Ajustes, t: &crate::pro::Texto) -> [f64; 2] {
+        let (w, h) = self.tamanho_final(a);
+        moldura::caixa(t, w as f64, h as f64)
     }
 
     /// Quanto o lado maior da prévia representa do lado maior da foto.
@@ -157,7 +300,7 @@ impl Foto {
         if vista == Vista::Inteira {
             return 1.0;
         }
-        let (w, h) = self.tamanho_final(a);
+        let (w, h) = self.tamanho_cortada(a);
         w.max(h) as f64 / self.largura.max(self.altura) as f64
     }
 
@@ -166,8 +309,9 @@ impl Foto {
         let (fw, fh) = self.tamanho_final(a);
         let maior = fw.max(fh);
         let k = if lado == 0 || lado >= maior { 1.0 } else { lado as f64 / maior as f64 };
+        motor::check_output_size((fw as f64 * k).round() as usize, (fh as f64 * k).round() as usize)?;
+        let (fw, fh) = self.tamanho_cortada(a);
         let (w, h) = (((fw as f64 * k).round() as usize).max(1), ((fh as f64 * k).round() as usize).max(1));
-        motor::check_output_size(w, h)?;
         // com a saída menor, a foto nem precisa abrir inteira
         let entrada = (self.largura.max(self.altura) as f64 * k).ceil() as usize;
         self.sem_apagados(&a.apagados);
@@ -183,9 +327,11 @@ impl Foto {
         info.native_size = Some((self.largura, self.altura));
         let mut req = RenderRequest::exact(w, h);
         req.downscale = Downscale::Sharp;
-        let r = motor::render(&cheia.pixels, &info, &a.para_motor(&info), &req);
+        let mut r = motor::render(&cheia.pixels, &info, &a.para_motor(&info), &req);
         drop(cheia.pixels);
-        codificar(&r.image, formato, qualidade, self.exif.as_deref())
+        efeitos::aplicar(&mut r.image, a);
+        let pronta = moldura::aplicar(r.image, a, self.data().as_deref());
+        codificar(&pronta, formato, qualidade, self.exif.as_deref())
     }
 }
 

@@ -1,6 +1,6 @@
 //! O que demora roda fora da tela: abrir, desenhar a prévia, exportar e guardar o projeto.
 use eframe::egui::{ColorImage, Context};
-use nucleo::{Ajustes, Formato, Foto, LOOKS, Previa, Projetos, Resultado, Vista};
+use nucleo::{Ajustes, Comando, Formato, Foto, LOOKS, Marca, Presets, Previa, Projetos, Resultado, SegMask, Sessao, Vista, escopo_da_foto};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -16,6 +16,9 @@ pub struct Pedido {
     pub vista: Vista,
     pub tam: [usize; 2],
     pub rascunho: bool,
+    pub marca: Option<Marca>,
+    /// Histograma, ou forma de onda quando verdadeiro.
+    pub escopo: Option<bool>,
 }
 
 pub struct Pronta {
@@ -24,12 +27,17 @@ pub struct Pronta {
     pub vista: Vista,
     pub imagem: ColorImage,
     pub histograma: [Vec<u32>; 3],
+    pub escopo: Option<ColorImage>,
 }
 
 pub enum Aviso {
     Aberta { origem: String, foto: Resultado<Box<Foto>>, ajustes: Ajustes },
     Previa(Pronta),
     Looks(Arc<Foto>, Vec<ColorImage>),
+    /// O que a procura achou para o pedido.
+    Achado(Arc<Foto>, Comando, Resultado<Option<SegMask>>),
+    Preset(Arc<Foto>, Resultado<Ajustes>),
+    Presets(Arc<Foto>, Vec<(String, ColorImage)>),
     Exportada(Resultado<PathBuf>),
     Escolhida(Option<PathBuf>),
     Destino(Option<PathBuf>),
@@ -50,6 +58,7 @@ struct Vaga {
 
 pub struct Oficina {
     ctx: Context,
+    pasta: PathBuf,
     avisos: Sender<Aviso>,
     pub recebe: Receiver<Aviso>,
     vaga: Arc<Vaga>,
@@ -61,8 +70,14 @@ pub fn imagem(p: &Previa) -> ColorImage {
     ColorImage::from_rgba_premultiplied([p.largura, p.altura], p.pixels.as_flattened())
 }
 
+/// Com transparência de verdade.
+fn imagem_solta(p: &Previa) -> ColorImage {
+    ColorImage::from_rgba_unmultiplied([p.largura, p.altura], p.pixels.as_flattened())
+}
+
 impl Oficina {
     pub fn nova(ctx: &Context, pasta: PathBuf) -> Oficina {
+        let guardada = pasta.clone();
         let (avisos, recebe) = channel();
         let vaga = Arc::new(Vaga::default());
         let (v, a, c) = (vaga.clone(), avisos.clone(), ctx.clone());
@@ -76,9 +91,10 @@ impl Oficina {
                     }
                 };
                 drop(g);
-                let r = p.foto.previa(&p.ajustes, p.vista, p.tam[0], p.tam[1], p.rascunho);
+                let r = p.foto.previa_com(&p.ajustes, p.vista, p.tam[0], p.tam[1], p.rascunho, p.marca);
+                let escopo = p.escopo.map(|onda| imagem_solta(&escopo_da_foto(&p.foto, &p.ajustes, &r, p.vista, onda)));
                 let imagem = imagem(&r);
-                let pronta = Pronta { n: p.n, foto: p.foto, vista: p.vista, imagem, histograma: r.histograma };
+                let pronta = Pronta { n: p.n, foto: p.foto, vista: p.vista, imagem, histograma: r.histograma, escopo };
                 if a.send(Aviso::Previa(pronta)).is_err() {
                     return;
                 }
@@ -98,7 +114,7 @@ impl Oficina {
                 c.request_repaint();
             }
         });
-        Oficina { ctx: ctx.clone(), avisos, recebe, vaga, gravar: Some(gravar), gravador: Some(gravador) }
+        Oficina { ctx: ctx.clone(), pasta: guardada, avisos, recebe, vaga, gravar: Some(gravar), gravador: Some(gravador) }
     }
 
     fn fora(&self, f: impl FnOnce() -> Aviso + Send + 'static) {
@@ -125,6 +141,34 @@ impl Oficina {
         self.fora(move || {
             let m = (0..LOOKS.len()).map(|look| imagem(&foto.miniatura(&Ajustes { look, ..ajustes.clone() }, 180))).collect();
             Aviso::Looks(foto, m)
+        });
+    }
+
+    pub fn procurar(&self, foto: Arc<Foto>, a: Ajustes, c: Comando) {
+        self.fora(move || {
+            let r = Sessao::procurar(&foto, &a, &c);
+            Aviso::Achado(foto, c, r)
+        });
+    }
+
+    pub fn lista_presets(&self) -> Presets {
+        Presets::em(self.pasta.clone())
+    }
+
+    /// Cada preset vestido nesta foto.
+    pub fn presets(&self, foto: Arc<Foto>, a: Ajustes) {
+        let l = self.lista_presets();
+        self.fora(move || {
+            let m = l.lista().into_iter().map(|p| (p.nome, imagem(&foto.miniatura(&Ajustes { giro: a.giro, espelho: a.espelho, corte: a.corte, ..p.ajustes }, 180)))).collect();
+            Aviso::Presets(foto, m)
+        });
+    }
+
+    pub fn usar_preset(&self, foto: Arc<Foto>, nome: String) {
+        let l = self.lista_presets();
+        self.fora(move || {
+            let r = l.lista().into_iter().find(|p| p.nome == nome).map(|p| Sessao::preparar_preset(&foto, p.ajustes)).ok_or_else(|| "Esse preset não existe mais".into());
+            Aviso::Preset(foto, r)
         });
     }
 

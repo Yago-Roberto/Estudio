@@ -67,7 +67,7 @@ impl Projetos {
 }
 
 /// Grava ao lado e troca no fim: se faltar luz no meio, o arquivo antigo continua inteiro.
-fn gravar(arquivo: &Path, dados: &[u8]) -> Resultado<()> {
+pub(crate) fn gravar(arquivo: &Path, dados: &[u8]) -> Resultado<()> {
     let novo = arquivo.with_extension("novo");
     std::fs::write(&novo, dados).and_then(|_| std::fs::rename(&novo, arquivo)).map_err(|e| format!("Não deu para guardar: {e}"))
 }

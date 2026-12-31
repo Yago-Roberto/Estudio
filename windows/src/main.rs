@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Estúdio para Windows.
 mod app;
+mod brilho;
 mod editor;
+mod pro;
 mod icones;
 mod tocador;
 mod trabalho;
 mod video;
+mod vidro;
 mod visual;
 
 use eframe::egui::{IconData, ViewportBuilder};

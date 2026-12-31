@@ -4,7 +4,8 @@ use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JDoubleArray, JString};
 use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong, jstring};
 use nucleo::filme::{Acao, Filme, Montagem, QUADROS};
-use nucleo::{Ajustes, CONTROLES, Filmes, Formato, Foto, Grupo, LOOKS, Lut, ModoApagar, PROPORCOES, Previa, Resultado, Sessao, Vista};
+use nucleo::pro::{self, AJUSTES_MASCARA, CONTROLES_PRO, CORES_MISTURA, ControlePro, FORMA_MASCARA, MODELOS, SECOES, TipoMascara};
+use nucleo::{Ajustes, CONTROLES, Comando, FONTES, Presets, Filmes, Formato, Foto, Grupo, LOOKS, Lut, ModoApagar, PROPORCOES, Previa, Resultado, Sessao, Vista, escopo_da_foto};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,7 +26,31 @@ fn sessao(n: jlong) -> Resultado<Aberta> {
 }
 
 fn valores(a: &Ajustes) -> serde_json::Map<String, Value> {
-    CONTROLES.iter().map(|c| c.chave).chain(["look_forca", "angulo"]).map(|c| (c.to_string(), json!(a.valor(c)))).collect()
+    let mut v: serde_json::Map<String, Value> = CONTROLES.iter().map(|c| c.chave).chain(["look_forca", "angulo"]).map(|c| (c.to_string(), json!(a.valor(c)))).collect();
+    // do modo Pro vai só o que saiu do valor de fábrica
+    v.extend(a.pro.iter().map(|(k, v)| (k.clone(), json!(v))));
+    v
+}
+
+fn ficha(c: &ControlePro) -> Value {
+    json!({"chave": c.chave, "nome": c.nome, "secao": c.secao, "min": c.min, "max": c.max, "padrao": c.padrao, "divide": c.divide, "opcoes": c.opcoes})
+}
+
+/// O que a tela mostra das máscaras, da curva e dos textos.
+fn estado_pro(s: &Sessao) -> Value {
+    let a = &s.ajustes;
+    let m: Vec<Value> = a
+        .mascaras
+        .iter()
+        .enumerate()
+        .map(|(i, m)| json!({"tipo": m.tipo.chave(), "nome": m.tipo.nome(), "visivel": m.visivel, "cheia": m.cheia(), "dona": pro::dona(&a.mascaras, i), "valores": m.valores}))
+        .collect();
+    let t: Vec<Value> = a
+        .textos
+        .iter()
+        .map(|t| json!({"texto": t.texto, "x": t.x, "y": t.y, "tamanho": t.tamanho, "cor": t.cor, "fonte": t.fonte, "caixa": s.foto.caixa_texto(a, t)}))
+        .collect();
+    json!({"mascaras": m, "mascara": s.mascara(), "mostrar": s.mostrar, "pegas": s.pegas(), "curvas": a.curvas, "textos": t, "data": s.foto.data()})
 }
 
 fn filme<T>(n: jlong, f: impl FnOnce(&mut Montagem) -> Resultado<T>) -> Resultado<T> {
@@ -49,6 +74,7 @@ fn vista(v: jint) -> Vista {
     match v {
         1 => Vista::Original,
         2 => Vista::Inteira,
+        3 => Vista::SemMoldura,
         _ => Vista::Editada,
     }
 }
@@ -86,9 +112,17 @@ ponte! {
     Java_com_estudio_yrrc_Motor_catalogo(env) -> jstring = std::ptr::null_mut(); {
         let grupo = |g| match g { Grupo::Luz => "Luz", Grupo::Cor => "Cor", Grupo::Detalhes => "Detalhes" };
         let c: Vec<Value> = CONTROLES.iter().map(|c| json!({"chave": c.chave, "nome": c.nome, "grupo": grupo(c.grupo), "min": c.min})).collect();
+        let secoes: Vec<Value> = SECOES.iter().map(|s| json!({"nome": s.0, "simples": s.1})).collect();
+        let tipos: Vec<Value> = TipoMascara::TODOS
+            .iter()
+            .map(|t| json!({"chave": t.1, "nome": t.2, "procura": t.0.procura(), "forma": FORMA_MASCARA.iter().map(|c| c.chave).filter(|c| t.0.usa(c)).collect::<Vec<_>>()}))
+            .collect();
+        let fichas = |l: &[ControlePro]| l.iter().map(ficha).collect::<Vec<_>>();
+        let pro = json!({"secoes": secoes, "controles": fichas(CONTROLES_PRO), "tipos": tipos, "forma": fichas(FORMA_MASCARA), "ajustes": fichas(AJUSTES_MASCARA),
+            "cores": CORES_MISTURA, "modelos": MODELOS.iter().map(|m| m.0).collect::<Vec<_>>(), "fontes": FONTES});
         let l: Vec<&str> = LOOKS.iter().map(|l| l.0).collect();
         let p: Vec<Value> = PROPORCOES.iter().map(|p| json!({"nome": p.0, "razao": p.1})).collect();
-        devolve(env, &json!({"controles": c, "looks": l, "proporcoes": p, "quadros": QUADROS.iter().map(|q| q.0).collect::<Vec<_>>()}).to_string())
+        devolve(env, &json!({"controles": c, "looks": l, "proporcoes": p, "quadros": QUADROS.iter().map(|q| q.0).collect::<Vec<_>>(), "pro": pro}).to_string())
     }
 
     Java_com_estudio_yrrc_Motor_abrir(env, dados: JByteArray<'l>, lado: jint, ajustes: JString<'l>) -> jlong = 0; {
@@ -107,12 +141,16 @@ ponte! {
         Ok(())
     }
 
-    Java_com_estudio_yrrc_Motor_previa(env, n: jlong, v: jint, w: jint, h: jint, rascunho: jboolean) -> jbyteArray = std::ptr::null_mut(); {
+    // `escopo`: 1 põe o histograma como segunda imagem, 2 a forma de onda. `marca`: desenha a máscara aberta
+    Java_com_estudio_yrrc_Motor_previa(env, n: jlong, v: jint, w: jint, h: jint, rascunho: jboolean, marca: jboolean, qual: jint) -> jbyteArray = std::ptr::null_mut(); {
         let s = sessao(n)?;
-        let (foto, a) = { let s = trava(&s); (s.foto.clone(), s.ajustes.clone()) };
-        let p = foto.previa(&a, vista(v), w.max(1) as usize, h.max(1) as usize, rascunho != 0);
+        let (foto, a, m) = { let s = trava(&s); (s.foto.clone(), s.ajustes.clone(), s.marca()) };
+        let p = foto.previa_com(&a, vista(v), w.max(1) as usize, h.max(1) as usize, rascunho != 0, m.filter(|_| marca != 0));
         let mut b = Vec::with_capacity(8 + p.pixels.len() * 4);
         pixels(&p, &mut b);
+        if qual > 0 {
+            pixels(&escopo_da_foto(&foto, &a, &p, vista(v), qual == 2), &mut b);
+        }
         bytes(env, &b)
     }
 
@@ -147,7 +185,7 @@ ponte! {
         let a = &s.ajustes;
         let (w, h) = s.foto.tamanho_final(a);
         let e = json!({"valores": valores(a), "look": a.look, "proporcao": a.proporcao, "apagados": a.apagados.len(), "desfaz": s.pode_desfazer(), "refaz": s.pode_refazer(),
-            "mudou": *a != Ajustes::default(), "largura": w, "altura": h, "original": [s.foto.largura, s.foto.altura], "ajustes": s.guardar()});
+            "mudou": *a != Ajustes::default(), "largura": w, "altura": h, "original": [s.foto.largura, s.foto.altura], "ajustes": s.guardar(), "pro": estado_pro(&s)});
         devolve(env, &e.to_string())
     }
 
@@ -174,6 +212,52 @@ ponte! {
             _ => return Err(format!("ação desconhecida: {nome}")),
         }
         Ok(())
+    }
+
+    // os pedidos do modo Pro, em JSON (a lista está em nucleo/src/pro.rs)
+    Java_com_estudio_yrrc_Motor_pro(env, n: jlong, pedido: JString<'l>) -> () = (); {
+        let c: Comando = serde_json::from_str(&texto(env, &pedido)?).map_err(|e| format!("Pedido inválido: {e}"))?;
+        let s = sessao(n)?;
+        let (foto, a) = { let s = trava(&s); (s.foto.clone(), s.ajustes.clone()) };
+        // a procura demora: a sessão fica livre enquanto isso
+        let achado = Sessao::procurar(&foto, &a, &c)?;
+        trava(&s).fazer(c, achado)
+    }
+
+    Java_com_estudio_yrrc_Motor_presets(env, pasta: JString<'l>) -> jstring = std::ptr::null_mut(); {
+        let l: Vec<String> = Presets::em(texto(env, &pasta)?).lista().into_iter().map(|p| p.nome).collect();
+        devolve(env, &json!(l).to_string())
+    }
+
+    // esta foto com cada preset, uma miniatura atrás da outra
+    Java_com_estudio_yrrc_Motor_presetsMiniaturas(env, pasta: JString<'l>, n: jlong, lado: jint) -> jbyteArray = std::ptr::null_mut(); {
+        let s = sessao(n)?;
+        let l = Presets::em(texto(env, &pasta)?).lista();
+        let (foto, a) = { let s = trava(&s); (s.foto.clone(), s.ajustes.clone()) };
+        let mut b = Vec::new();
+        for p in l {
+            pixels(&foto.miniatura(&Ajustes { giro: a.giro, espelho: a.espelho, corte: a.corte, ..p.ajustes }, lado.max(16) as usize), &mut b);
+        }
+        bytes(env, &b)
+    }
+
+    Java_com_estudio_yrrc_Motor_presetGuardar(env, pasta: JString<'l>, n: jlong, nome: JString<'l>) -> () = (); {
+        let a = trava(&*sessao(n)?).ajustes.clone();
+        Presets::em(texto(env, &pasta)?).guardar(&texto(env, &nome)?, &a)
+    }
+
+    Java_com_estudio_yrrc_Motor_presetAplicar(env, pasta: JString<'l>, n: jlong, nome: JString<'l>) -> () = (); {
+        let nome = texto(env, &nome)?;
+        let p = Presets::em(texto(env, &pasta)?).lista().into_iter().find(|p| p.nome == nome).ok_or("Esse preset não existe mais")?;
+        let s = sessao(n)?;
+        let foto = trava(&s).foto.clone();
+        let p = Sessao::preparar_preset(&foto, p.ajustes);
+        trava(&s).aplicar_preset(p);
+        Ok(())
+    }
+
+    Java_com_estudio_yrrc_Motor_presetTirar(env, pasta: JString<'l>, nome: JString<'l>) -> () = (); {
+        Presets::em(texto(env, &pasta)?).tirar(&texto(env, &nome)?)
     }
 
     Java_com_estudio_yrrc_Motor_moverCorte(_env, n: jlong, dx: jdouble, dy: jdouble, zoom: jdouble) -> () = (); {

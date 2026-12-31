@@ -46,8 +46,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,11 +95,15 @@ fun Editor(m: Modelo, e: Edicao) {
     var modo by rememberSaveable { mutableIntStateOf(0) }
     var pincel by rememberSaveable { mutableFloatStateOf(36f) }
     var salvarComo by rememberSaveable { mutableStateOf(false) }
+    var apaga by rememberSaveable { mutableStateOf(false) }
+    var meus by rememberSaveable { mutableStateOf(false) }
+    val pro = m.pro && e.ferramenta != Ferramenta.Looks && e.ferramenta != Ferramenta.Apagar
     BackHandler { m.voltar() }
     val topo = @Composable { Topo(m, e) { salvarComo = true } }
-    val palco = @Composable { mod: Modifier -> Palco(e, modo, pincel, mod) }
+    val palco = @Composable { mod: Modifier -> Palco(e, modo, pincel, apaga, m.pro, mod) }
     val controles = @Composable {
-        Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().height(168.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (pro) PainelPro(e, pincel, { pincel = it }, apaga, { apaga = it }, Modifier.widthIn(max = 640.dp).fillMaxSize())
+        else Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().height(if (e.ferramenta == Ferramenta.Looks) 184.dp else 168.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             when (e.ferramenta) {
                 Ferramenta.Ajustar -> {
                     val c = Catalogo.controles[controle]
@@ -110,9 +112,12 @@ fun Editor(m: Modelo, e: Edicao) {
                     Regua(c.nome, s.valor(c.chave), c.min, 100f, 0f, { e.definir(c.chave, it) }, e::soltar)
                 }
                 Ferramenta.Looks -> {
-                    if (s.look > 0) Rotulo(Catalogo.looks[s.look], s.valor("look_forca"), "%") else Rotulo("Original", null, "")
-                    TiraLooks(e)
-                    if (s.look > 0) Regua("Força do look", s.valor("look_forca"), 0f, 100f, 100f, { e.definir("look_forca", it) }, e::soltar) else Spacer(Modifier.height(44.dp))
+                    Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                        Opcao(if (meus || s.look == 0) "Looks" else "${Catalogo.looks[s.look]}  ${s.valor("look_forca").roundToInt()}%", !meus) { meus = false }
+                        Opcao("Meus presets", meus) { meus = true }
+                    }
+                    if (meus) MeusPresets(e, Modifier.height(116.dp)) else TiraLooks(e)
+                    if (!meus) if (s.look > 0) Regua("Força do look", s.valor("look_forca"), 0f, 100f, 100f, { e.definir("look_forca", it) }, e::soltar) else Spacer(Modifier.height(44.dp))
                 }
                 Ferramenta.Cortar -> {
                     Pilula {
@@ -138,6 +143,8 @@ fun Editor(m: Modelo, e: Edicao) {
                         Regua("Tamanho do pincel", pincel, 6f, 120f, 36f, { pincel = it }, {})
                     }
                 }
+                // só existem no modo Pro
+                Ferramenta.Mascaras, Ferramenta.Moldura -> Unit
             }
         }
     }
@@ -148,8 +155,8 @@ fun Editor(m: Modelo, e: Edicao) {
             Arranjo.EM_PE -> Column(Modifier.fillMaxSize().windowInsetsPadding(segura), horizontalAlignment = Alignment.CenterHorizontally) {
                 topo()
                 palco(Modifier.weight(1f).fillMaxWidth())
-                controles()
-                Ferramentas(e, false)
+                if (pro) Box(Modifier.fillMaxWidth().weight(0.72f), Alignment.TopCenter) { controles() } else controles()
+                Ferramentas(e, false, m.pro)
             }
             Arranjo.DEITADO -> Row(Modifier.fillMaxSize().windowInsetsPadding(segura)) {
                 palco(Modifier.weight(1f).fillMaxHeight())
@@ -157,20 +164,20 @@ fun Editor(m: Modelo, e: Edicao) {
                     topo()
                     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { controles() }
                 }
-                Ferramentas(e, true)
+                Ferramentas(e, true, m.pro)
             }
             Arranjo.TABLET -> Row(Modifier.fillMaxSize().windowInsetsPadding(segura)) {
                 palco(Modifier.weight(1f).fillMaxHeight())
                 Column(Modifier.width(380.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     topo()
                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFF171717))) {
-                        when (e.ferramenta) {
+                        if (pro) controles() else when (e.ferramenta) {
                             Ferramenta.Ajustar -> ListaControles(e)
                             Ferramenta.Looks -> GradeLooks(e)
                             else -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp)) { controles() }
                         }
                     }
-                    Ferramentas(e, false)
+                    Ferramentas(e, false, m.pro)
                 }
             }
             Arranjo.LIVRO -> Row(Modifier.fillMaxSize()) {
@@ -179,7 +186,7 @@ fun Editor(m: Modelo, e: Edicao) {
                 Column(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(segura.only(WindowInsetsSides.Vertical + WindowInsetsSides.Right)), horizontalAlignment = Alignment.CenterHorizontally) {
                     topo()
                     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { controles() }
-                    Ferramentas(e, false)
+                    Ferramentas(e, false, m.pro)
                 }
             }
             Arranjo.MESA -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -188,7 +195,7 @@ fun Editor(m: Modelo, e: Edicao) {
                 Column(Modifier.weight(1f).windowInsetsPadding(segura.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)), horizontalAlignment = Alignment.CenterHorizontally) {
                     topo()
                     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { controles() }
-                    Ferramentas(e, false)
+                    Ferramentas(e, false, m.pro)
                 }
             }
         }
@@ -197,14 +204,15 @@ fun Editor(m: Modelo, e: Edicao) {
 }
 
 @Composable
-private fun Ferramentas(e: Edicao, dePe: Boolean) {
+private fun Ferramentas(e: Edicao, dePe: Boolean, pro: Boolean) {
     val botoes = @Composable {
-        for ((f, icone, nome) in listOf(
+        val simples = listOf(
             Triple(Ferramenta.Cortar, "cortar", "Cortar"), Triple(Ferramenta.Looks, "looks", "Looks"),
             Triple(Ferramenta.Ajustar, "dial", "Ajustar"), Triple(Ferramenta.Apagar, "apagar", "Apagar objeto"),
-        )) {
+        )
+        for ((f, icone, nome) in if (pro) simples + listOf(Triple(Ferramenta.Mascaras, "mascara", "Máscaras"), Triple(Ferramenta.Moldura, "moldura", "Moldura")) else simples) {
             val sim = e.ferramenta == f
-            Box(Modifier.size(56.dp).clip(CircleShape).selectable(sim, role = Role.Tab) { e.trocar(f) }, Alignment.Center) { Icone(icone, nome, 28.dp, if (sim) Amarelo else Color.White) }
+            Box(Modifier.size(if (pro) 48.dp else 56.dp).clip(CircleShape).selectable(sim, role = Role.Tab) { e.trocar(f) }, Alignment.Center) { Icone(icone, nome, 28.dp, if (sim) Amarelo else Color.White) }
         }
     }
     if (dePe) Column(Modifier.fillMaxHeight().padding(horizontal = 6.dp), Arrangement.SpaceEvenly) { botoes() }
@@ -231,6 +239,8 @@ private fun ListaControles(e: Edicao) = LazyColumn(contentPadding = PaddingValue
 @Composable
 private fun GradeLooks(e: Edicao) = Column {
     val s = e.estado
+    Text("Meus presets", Modifier.padding(20.dp, 14.dp, 20.dp, 8.dp).semantics { heading() }, Color(0xFFA3A3A3), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    MeusPresets(e)
     LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         gridItemsIndexed(Catalogo.looks) { i, nome ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -253,24 +263,30 @@ private fun Topo(m: Modelo, e: Edicao, salvarComo: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Toque("desfazer", "Desfazer", s.desfaz) { e.acao("desfazer") }
         Toque("refazer", "Refazer", s.refaz) { e.acao("refazer") }
+        Box(
+            Modifier.padding(start = 4.dp).height(32.dp).clip(CircleShape).background(if (m.pro) Amarelo else Color(0xFF303030)).selectable(m.pro, role = Role.Switch) { m.trocarPro() }
+                .semantics { contentDescription = "Modo Pro" }.padding(horizontal = 12.dp),
+            Alignment.Center,
+        ) { Text("Pro", Modifier.clearAndSetSemantics {}, if (m.pro) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.weight(1f))
         for ((nome, f) in listOf("Reverter" to { e.acao("reverter") }, "Salvar" to { m.salvar() })) {
             Text(
-                nome, Modifier.clip(RoundedCornerShape(20.dp)).clickable(s.mudou, role = Role.Button, onClick = f).padding(10.dp, 8.dp),
-                if (s.mudou) Color.White else Color(0xFF6E6E6E), fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                nome, Modifier.clip(RoundedCornerShape(20.dp)).clickable(s.mudou, role = Role.Button, onClick = f).padding(7.dp, 8.dp),
+                if (s.mudou) Color.White else Color(0xFF6E6E6E), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             )
         }
         Box {
             Toque("pontos", "Mais opções", true) { menu = true }
-            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp)) {
-                DropdownMenuItem({ Text("Salvar como…") }, { menu = false; salvarComo() })
-                DropdownMenuItem({ Text("Salvar e compartilhar") }, {
+            MenuVidro(menu, { menu = false }) {
+                ItemVidro("Salvar como…") { menu = false; salvarComo() }
+                Pontilhado()
+                ItemVidro("Salvar e compartilhar") {
                     menu = false
                     m.salvar { uri: Uri ->
                         val i = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         ctx.startActivity(Intent.createChooser(i, null))
                     }
-                })
+                }
             }
         }
     }
@@ -316,6 +332,8 @@ fun Regua(nome: String, valor: Float, min: Float, max: Float, padrao: Float, mud
     val muda by rememberUpdatedState(mudar)
     val solta by rememberUpdatedState(soltar)
     val toque = LocalHapticFeedback.current
+    // réguas compridas andam mais depressa, e as curtas mais devagar
+    val porUnidade = if (max - min > 250) 1.5.dp else if (max - min <= 40) 8.dp else 4.dp
     Canvas(
         Modifier.fillMaxWidth().height(44.dp)
             .semantics {
@@ -329,7 +347,7 @@ fun Regua(nome: String, valor: Float, min: Float, max: Float, padrao: Float, mud
                 detectHorizontalDragGestures({ v = agora }, { solta() }, { solta() }) { c, dx ->
                     c.consume()
                     val antes = v.roundToInt()
-                    v = (v - dx / 4.dp.toPx()).coerceIn(min, max)
+                    v = (v - dx / porUnidade.toPx()).coerceIn(min, max)
                     val novo = v.roundToInt()
                     if (novo != antes) {
                         if (novo == padrao.roundToInt()) toque.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -338,20 +356,21 @@ fun Regua(nome: String, valor: Float, min: Float, max: Float, padrao: Float, mud
                 }
             },
     ) {
-        val passo = 4.dp.toPx()
+        val passo = porUnidade.toPx()
+        val pulo = if (max - min > 250) 5 else if (max - min <= 40) 1 else 2
         val meio = size.width / 2
         val alcance = minOf(meio, 170.dp.toPx())
         val base = size.height - 12.dp.toPx()
-        var t = (min / 2).toInt() * 2
+        var t = (min / pulo).toInt() * pulo
         while (t <= max) {
             val x = meio + (t - valor) * passo
             val longe = abs(x - meio) / alcance
             if (longe < 1f) {
-                val forte = t % 10 == 0
+                val forte = t % (pulo * 5) == 0
                 drawLine(Color.White.copy(alpha = (if (forte) 0.95f else 0.45f) * (1f - longe * longe)), Offset(x, base), Offset(x, base - 9.dp.toPx()), 1.4.dp.toPx())
                 if (t == padrao.roundToInt()) drawCircle(Color.White.copy(alpha = 1f - longe), 2.dp.toPx(), Offset(x, base + 7.dp.toPx()))
             }
-            t += 2
+            t += pulo
         }
         drawLine(Amarelo, Offset(meio, base), Offset(meio, base - 22.dp.toPx()), 2.4.dp.toPx(), StrokeCap.Round)
     }
@@ -406,19 +425,19 @@ private fun SalvarComo(m: Modelo, e: Edicao, fechar: () -> Unit) {
     var qualidade by rememberSaveable { mutableFloatStateOf(95f) }
     val s = e.estado
     Dialog(fechar) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF252525)).verticalScroll(rememberScrollState()).padding(22.dp), Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().vidro().verticalScroll(rememberScrollState()).padding(22.dp), Arrangement.spacedBy(10.dp)) {
             Text("Salvar como", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Formato", color = Color(0xFFA3A3A3), fontSize = 14.sp)
+            Text("Formato", color = Color(0xFFC8C8C8), fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Opcao("JPEG", !png, Modifier.weight(1f)) { png = false }
                 Opcao("PNG", png, Modifier.weight(1f)) { png = true }
             }
-            Text("Tamanho", color = Color(0xFFA3A3A3), fontSize = 14.sp)
+            Text("Tamanho", color = Color(0xFFC8C8C8), fontSize = 14.sp)
             for (linha in listOf(listOf("Original" to 0, "4096 px" to 4096), listOf("2048 px" to 2048, "1080 px" to 1080))) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((nome, l) in linha) Opcao(nome, lado == l, Modifier.weight(1f)) { lado = l } }
             }
             val k = if (lado == 0) 1f else minOf(1f, lado.toFloat() / maxOf(s.largura, s.altura))
-            Text("${(s.largura * k).roundToInt()} × ${(s.altura * k).roundToInt()} pixels", color = Color(0xFFA3A3A3), fontSize = 14.sp)
+            Text("${(s.largura * k).roundToInt()} × ${(s.altura * k).roundToInt()} pixels", color = Color(0xFFC8C8C8), fontSize = 14.sp)
             if (!png) {
                 Text("Qualidade ${qualidade.roundToInt()}%", color = Color.White, fontSize = 14.sp)
                 Regua("Qualidade", qualidade, 40f, 100f, 95f, { qualidade = it }, {})

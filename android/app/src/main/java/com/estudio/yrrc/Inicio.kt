@@ -39,11 +39,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +75,10 @@ import java.io.File
 @Composable
 fun App(m: Modelo) {
     val e = m.edicao
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val fundo = rememberFundo()
+    CompositionLocalProvider(LocalFundo provides fundo) { Box(Modifier.fillMaxSize().atrasDoVidro(fundo).background(MaterialTheme.colorScheme.background)) {
         val v = m.video
+        if (v != null || e != null) Brilho(if (v != null) v.miniaturas.values.firstOrNull() else e?.imagem.takeIf { e?.ferramenta != Ferramenta.Mascaras })
         if (v != null) EditorVideo(m, v) else if (e != null) Editor(m, e) else Inicio(m)
         val texto = m.ocupado ?: m.recado
         if (m.ocupado == null && m.recado != null) LaunchedEffect(m.recado) { delay(4000); m.recado = null }
@@ -90,7 +91,7 @@ fun App(m: Modelo) {
                 Color.White, fontSize = 15.sp, textAlign = TextAlign.Center,
             )
         }
-    }
+    } }
 }
 
 @Composable
@@ -170,8 +171,8 @@ private fun CartaoProjeto(nome: String, quando: Long, arquivo: File, duracao: Lo
             else DateUtils.getRelativeTimeSpanString(quando, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
             Modifier.padding(8.dp, 0.dp, 8.dp, 6.dp), MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
         )
-        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp)) {
-            DropdownMenuItem({ Text(tirar) }, { menu = false; aoTirar() })
+        MenuVidro(menu, { menu = false }) {
+            ItemVidro(tirar) { menu = false; aoTirar() }
         }
     }
 }
