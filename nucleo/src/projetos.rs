@@ -1,3 +1,4 @@
+use crate::filme::Filme;
 use crate::{Ajustes, Foto, Resultado};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -69,4 +70,78 @@ impl Projetos {
 fn gravar(arquivo: &Path, dados: &[u8]) -> Resultado<()> {
     let novo = arquivo.with_extension("novo");
     std::fs::write(&novo, dados).and_then(|_| std::fs::rename(&novo, arquivo)).map_err(|e| format!("Não deu para guardar: {e}"))
+}
+
+/// Um projeto de vídeo na lista de recentes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FilmeGuardado {
+    pub id: String,
+    pub nome: String,
+    /// Segundos desde 1970.
+    pub quando: u64,
+    pub duracao: i64,
+    pub filme: Filme,
+}
+
+/// Os projetos de vídeo, um arquivo para cada. Os vídeos em si ficam onde estavam.
+pub struct Filmes {
+    pasta: PathBuf,
+}
+
+impl Filmes {
+    pub fn em(pasta: impl Into<PathBuf>) -> Filmes {
+        Filmes { pasta: pasta.into() }
+    }
+
+    /// Um nome de arquivo que ainda não existe.
+    pub fn novo_id(&self) -> String {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        (t..).map(|n| format!("{n:x}")).find(|i| !self.pasta.join(format!("{i}.json")).exists()).unwrap_or_default()
+    }
+
+    // o id vem de fora: só letras e números, para nunca sair da pasta
+    fn arquivo(&self, id: &str, ext: &str) -> Resultado<PathBuf> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("Projeto inválido".into());
+        }
+        Ok(self.pasta.join(format!("{id}.{ext}")))
+    }
+
+    /// Do mais recente para o mais antigo. Arquivos estragados ficam de fora.
+    pub fn lista(&self) -> Vec<FilmeGuardado> {
+        let Ok(d) = std::fs::read_dir(&self.pasta) else { return Vec::new() };
+        let mut v: Vec<FilmeGuardado> = d
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
+            .collect();
+        v.sort_by(|a, b| (b.quando, &b.id).cmp(&(a.quando, &a.id)));
+        v
+    }
+
+    pub fn capa(&self, id: &str) -> Resultado<PathBuf> {
+        self.arquivo(id, "jpg")
+    }
+
+    pub fn abrir(&self, id: &str) -> Resultado<FilmeGuardado> {
+        let b = std::fs::read(self.arquivo(id, "json")?).map_err(|_| "Esse projeto não existe mais")?;
+        serde_json::from_slice(&b).map_err(|e| format!("Não deu para abrir o projeto: {e}"))
+    }
+
+    /// `capa`: um JPEG; sem ele, fica a capa que já havia.
+    pub fn guardar(&self, id: &str, nome: &str, filme: &Filme, capa: Option<&[u8]>) -> Resultado<()> {
+        std::fs::create_dir_all(&self.pasta).map_err(|e| e.to_string())?;
+        if let Some(c) = capa {
+            gravar(&self.arquivo(id, "jpg")?, c)?;
+        }
+        let quando = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let f = FilmeGuardado { id: id.into(), nome: nome.into(), quando, duracao: filme.duracao(), filme: filme.clone() };
+        gravar(&self.arquivo(id, "json")?, &serde_json::to_vec(&f).map_err(|e| e.to_string())?)
+    }
+
+    pub fn tirar(&self, id: &str) -> Resultado<()> {
+        std::fs::remove_file(self.arquivo(id, "json")?).map_err(|e| format!("Não deu para apagar o projeto: {e}"))?;
+        let _ = std::fs::remove_file(self.arquivo(id, "jpg")?);
+        Ok(())
+    }
 }

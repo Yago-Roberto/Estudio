@@ -1,0 +1,18 @@
+[package]
+name = "cinema"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+filmcraft-codecs.workspace = true
+filmcraft-export.workspace = true
+filmcraft-frame.workspace = true
+filmcraft-geom.workspace = true
+filmcraft-media.workspace = true
+filmcraft-platform.workspace = true
+filmcraft-project.workspace = true
+filmcraft-render.workspace = true
+filmcraft-time.workspace = true
+rayon = "1"

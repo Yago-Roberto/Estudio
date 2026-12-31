@@ -15,8 +15,8 @@ android {
         applicationId = "com.estudio.yrrc"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // o motor é compilado só para arm64: scripts/ponte-android.sh
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -82,6 +82,9 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.window)
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
+    implementation(libs.androidx.media3.exoplayer)
 
     testImplementation(libs.junit)
     testImplementation(libs.androidx.window.testing)

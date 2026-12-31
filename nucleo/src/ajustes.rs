@@ -121,7 +121,7 @@ pub const PROPORCOES: &[(&str, Option<f64>)] = &[
 ];
 
 impl Ajustes {
-    fn com_look(&self) -> Ajustes {
+    pub(crate) fn com_look(&self) -> Ajustes {
         let mut a = self.clone();
         for (chave, soma) in LOOKS.get(self.look).map_or(&[][..], |l| l.1) {
             let v = a.valor(chave).unwrap_or(0.0) + soma * self.look_forca / 100.0;

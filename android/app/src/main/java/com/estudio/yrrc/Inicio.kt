@@ -7,6 +7,7 @@ import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -70,12 +71,14 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun App(m: Modelo) {
     val e = m.edicao
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (e == null) Inicio(m) else Editor(m, e)
+        val v = m.video
+        if (v != null) EditorVideo(m, v) else if (e != null) Editor(m, e) else Inicio(m)
         val texto = m.ocupado ?: m.recado
         if (m.ocupado == null && m.recado != null) LaunchedEffect(m.recado) { delay(4000); m.recado = null }
         AnimatedVisibility(texto != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp, 96.dp), enter = fadeIn(), exit = fadeOut()) {
@@ -99,10 +102,12 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
     var ferramenta by rememberSaveable { mutableStateOf(Ferramenta.Ajustar) }
     val galeria = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) m.abrir(it, ferramenta) }
     val arquivos = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.abrir(it, Ferramenta.Ajustar) }
+    val clipes = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { m.novoVideo(it) }
     fun escolher(f: Ferramenta) {
         ferramenta = f
         galeria.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
     }
+    val recentes = remember(m.lista, m.filmes) { (m.lista + m.filmes).sortedByDescending { if (it is Projeto) it.quando else (it as FilmeGuardado).quando } }
     LazyVerticalGrid(
         GridCells.Adaptive(if (larga) 220.dp else 160.dp), Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
         contentPadding = PaddingValues(if (larga) 32.dp else 12.dp, 0.dp, if (larga) 32.dp else 12.dp, 32.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -113,6 +118,7 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.wrapContentWidth().widthIn(max = 640.dp), Arrangement.spacedBy(10.dp)) {
                 Acao("foto", "Editar foto") { escolher(Ferramenta.Ajustar) }
+                Acao("video", "Editar vídeo") { clipes.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
                 Acao("apagar", "Apagar objeto") { escolher(Ferramenta.Apagar) }
                 // o seletor de fotos nem sempre mostra RAW; pelos arquivos dá para abrir qualquer um
                 Acao("pasta", "Abrir RAW") { arquivos.launch(arrayOf("image/*", "application/octet-stream")) }
@@ -120,12 +126,16 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
-                if (m.lista.isEmpty()) "Suas edições aparecem aqui" else "Projetos recentes",
+                if (recentes.isEmpty()) "Suas edições aparecem aqui" else "Projetos recentes",
                 Modifier.fillMaxWidth().padding(12.dp, 10.dp, 12.dp, 0.dp), cores.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                textAlign = if (m.lista.isEmpty()) TextAlign.Center else TextAlign.Start,
+                textAlign = if (recentes.isEmpty()) TextAlign.Center else TextAlign.Start,
             )
         }
-        items(m.lista, { it.origem }) { p -> CartaoProjeto(m, p, Modifier.animateItem()) }
+        items(recentes, { if (it is Projeto) it.origem else (it as FilmeGuardado).id }) { p ->
+            val mod = Modifier.animateItem()
+            if (p is Projeto) CartaoProjeto(p.nome, p.quando, m.capa(p), null, "Tirar da lista", { m.tirar(p) }, mod) { m.abrir(android.net.Uri.parse(p.origem), Ferramenta.Ajustar) }
+            else if (p is FilmeGuardado) CartaoProjeto(p.nome, p.quando, m.capaFilme(p.id), p.duracao, "Apagar projeto", { m.tirarFilme(p.id) }, mod) { m.abrirVideo(p.id) }
+        }
     }
 }
 
@@ -136,28 +146,32 @@ private fun RowScope.Acao(icone: String, nome: String, toque: () -> Unit) {
         Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         Icone(icone, null, 28.dp, MaterialTheme.colorScheme.primary)
-        Text(nome, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(nome, Modifier.padding(horizontal = 4.dp), fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun CartaoProjeto(m: Modelo, p: Projeto, mod: Modifier) {
+private fun CartaoProjeto(nome: String, quando: Long, arquivo: File, duracao: Long?, tirar: String, aoTirar: () -> Unit, mod: Modifier, abrir: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val capa by produceState<ImageBitmap?>(null, p.origem, p.quando) {
-        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(m.capa(p).path)?.asImageBitmap() }
+    val capa by produceState<ImageBitmap?>(null, arquivo, quando) {
+        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(arquivo.path)?.asImageBitmap() }
     }
-    Column(mod.clip(RoundedCornerShape(22.dp)).combinedClickable(onLongClickLabel = "Opções", onLongClick = { menu = true }) { m.abrir(android.net.Uri.parse(p.origem), Ferramenta.Ajustar) }) {
+    Column(mod.clip(RoundedCornerShape(22.dp)).combinedClickable(onLongClickLabel = "Opções", onLongClick = { menu = true }) { abrir() }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
             capa?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (duracao != null) Text(
+                (duracao / SEGUNDO).let { "%d:%02d".format(it / 60, it % 60) },
+                Modifier.align(Alignment.BottomEnd).padding(10.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000)).padding(8.dp, 2.dp), Color.White, fontSize = 12.sp,
+            )
         }
-        Text(p.nome, Modifier.padding(8.dp, 8.dp, 8.dp, 0.dp), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(nome, Modifier.padding(8.dp, 8.dp, 8.dp, 0.dp), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            if (System.currentTimeMillis() - p.quando < DateUtils.MINUTE_IN_MILLIS) "Agora"
-            else DateUtils.getRelativeTimeSpanString(p.quando, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
+            if (System.currentTimeMillis() - quando < DateUtils.MINUTE_IN_MILLIS) "Agora"
+            else DateUtils.getRelativeTimeSpanString(quando, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
             Modifier.padding(8.dp, 0.dp, 8.dp, 6.dp), MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
         )
         DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp)) {
-            DropdownMenuItem({ Text("Tirar da lista") }, { menu = false; m.tirar(p) })
+            DropdownMenuItem({ Text(tirar) }, { menu = false; aoTirar() })
         }
     }
 }

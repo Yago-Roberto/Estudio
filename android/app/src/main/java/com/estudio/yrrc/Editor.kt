@@ -277,11 +277,11 @@ private fun Topo(m: Modelo, e: Edicao, salvarComo: () -> Unit) {
 }
 
 @Composable
-private fun Toque(icone: String, nome: String, ligado: Boolean, f: () -> Unit) =
+fun Toque(icone: String, nome: String, ligado: Boolean, f: () -> Unit) =
     Box(Modifier.size(48.dp).clip(CircleShape).clickable(ligado, role = Role.Button, onClick = f), Alignment.Center) { Icone(icone, nome, 26.dp, if (ligado) Color.White else Color(0xFF6E6E6E)) }
 
 @Composable
-private fun Rotulo(nome: String, valor: Float?, unidade: String, sinal: Boolean = true) {
+fun Rotulo(nome: String, valor: Float?, unidade: String, sinal: Boolean = true) {
     val v = valor?.roundToInt()
     val t = if (v == null || (v == 0 && sinal)) nome else "$nome  ${if (v > 0 && sinal && unidade != "%") "+" else ""}$v$unidade"
     Text(t, Modifier.padding(vertical = 4.dp), Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -373,13 +373,13 @@ private fun MiniaturaLook(e: Edicao, i: Int, nome: String, mod: Modifier) {
 }
 
 @Composable
-private fun Pilula(conteudo: @Composable () -> Unit) = Row(
+fun Pilula(conteudo: @Composable () -> Unit) = Row(
     Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xFF1A1A1A)).border(1.dp, Color(0xFF3B3B3B), RoundedCornerShape(30.dp)).padding(6.dp),
     Arrangement.spacedBy(4.dp),
 ) { conteudo() }
 
 @Composable
-private fun BotaoPilula(icone: String, nome: String, sim: Boolean, comNome: Boolean = false, f: () -> Unit) = Row(
+fun BotaoPilula(icone: String, nome: String, sim: Boolean, comNome: Boolean = false, f: () -> Unit) = Row(
     Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(if (sim) Color(0xFF3B3B3B) else Color.Transparent).clickable(role = Role.Button, onClick = f)
         .padding(horizontal = if (comNome) 11.dp else 16.dp),
     Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
@@ -389,7 +389,7 @@ private fun BotaoPilula(icone: String, nome: String, sim: Boolean, comNome: Bool
 }
 
 @Composable
-private fun Opcao(nome: String, sim: Boolean, mod: Modifier = Modifier, f: () -> Unit) = Box(
+fun Opcao(nome: String, sim: Boolean, mod: Modifier = Modifier, f: () -> Unit) = Box(
     mod.height(42.dp).clip(RoundedCornerShape(21.dp)).background(if (sim) Color.White else Color(0xFF303030)).selectable(sim, role = Role.RadioButton, onClick = f).padding(horizontal = 18.dp),
     Alignment.Center,
 ) { Text(nome, color = if (sim) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }

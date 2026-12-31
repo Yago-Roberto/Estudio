@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             // o editor é sempre escuro, para a cor da foto não enganar
-            val escuro = modelo.edicao != null || isSystemInDarkTheme()
+            val escuro = modelo.edicao != null || modelo.video != null || isSystemInDarkTheme()
             LaunchedEffect(escuro) {
                 val barra = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { escuro }
                 enableEdgeToEdge(barra, barra)
@@ -43,12 +43,19 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        // só fotos de outros apps: um endereço file: poderia apontar para dentro deste
-        if (uri?.scheme == "content") modelo.abrir(uri, Ferramenta.Ajustar)
+        // só arquivos de outros apps: um endereço file: poderia apontar para dentro deste
+        if (uri?.scheme != "content") return
+        if ((contentResolver.getType(uri) ?: i.type).orEmpty().startsWith("video/")) modelo.novoVideo(listOf(uri)) else modelo.abrir(uri, Ferramenta.Ajustar)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        modelo.aVista(true)
     }
 
     override fun onStop() {
         super.onStop()
+        modelo.aVista(false)
         modelo.guardarAgora()
     }
 }

@@ -3,7 +3,8 @@
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JDoubleArray, JString};
 use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong, jstring};
-use nucleo::{Ajustes, CONTROLES, Formato, Foto, Grupo, LOOKS, ModoApagar, PROPORCOES, Previa, Resultado, Sessao, Vista};
+use nucleo::filme::{Acao, Filme, Montagem, QUADROS};
+use nucleo::{Ajustes, CONTROLES, Filmes, Formato, Foto, Grupo, LOOKS, Lut, ModoApagar, PROPORCOES, Previa, Resultado, Sessao, Vista};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -12,6 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 type Aberta = Arc<Mutex<Sessao>>;
 static FOTOS: LazyLock<Mutex<HashMap<i64, Aberta>>> = LazyLock::new(Mutex::default);
+static FILMES: LazyLock<Mutex<HashMap<i64, Montagem>>> = LazyLock::new(Mutex::default);
 static NUMERO: AtomicI64 = AtomicI64::new(1);
 
 fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -20,6 +22,18 @@ fn trava<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn sessao(n: jlong) -> Resultado<Aberta> {
     trava(&FOTOS).get(&n).cloned().ok_or_else(|| "A foto foi fechada".into())
+}
+
+fn valores(a: &Ajustes) -> serde_json::Map<String, Value> {
+    CONTROLES.iter().map(|c| c.chave).chain(["look_forca", "angulo"]).map(|c| (c.to_string(), json!(a.valor(c)))).collect()
+}
+
+fn filme<T>(n: jlong, f: impl FnOnce(&mut Montagem) -> Resultado<T>) -> Resultado<T> {
+    trava(&FILMES).get_mut(&n).ok_or_else(|| "O projeto foi fechado".to_string()).and_then(f)
+}
+
+fn acao(env: &mut JNIEnv, s: &JString) -> Resultado<Acao> {
+    serde_json::from_str(&texto(env, s)?).map_err(|e| format!("Edição inválida: {e}"))
 }
 
 /// Erro ou pânico do Rust vira exceção do Kotlin, com a frase para mostrar.
@@ -74,7 +88,7 @@ ponte! {
         let c: Vec<Value> = CONTROLES.iter().map(|c| json!({"chave": c.chave, "nome": c.nome, "grupo": grupo(c.grupo), "min": c.min})).collect();
         let l: Vec<&str> = LOOKS.iter().map(|l| l.0).collect();
         let p: Vec<Value> = PROPORCOES.iter().map(|p| json!({"nome": p.0, "razao": p.1})).collect();
-        devolve(env, &json!({"controles": c, "looks": l, "proporcoes": p}).to_string())
+        devolve(env, &json!({"controles": c, "looks": l, "proporcoes": p, "quadros": QUADROS.iter().map(|q| q.0).collect::<Vec<_>>()}).to_string())
     }
 
     Java_com_estudio_yrrc_Motor_abrir(env, dados: JByteArray<'l>, lado: jint, ajustes: JString<'l>) -> jlong = 0; {
@@ -131,9 +145,8 @@ ponte! {
         let s = sessao(n)?;
         let s = trava(&s);
         let a = &s.ajustes;
-        let valores: serde_json::Map<String, Value> = CONTROLES.iter().map(|c| c.chave).chain(["look_forca", "angulo"]).map(|c| (c.to_string(), json!(a.valor(c)))).collect();
         let (w, h) = s.foto.tamanho_final(a);
-        let e = json!({"valores": valores, "look": a.look, "proporcao": a.proporcao, "apagados": a.apagados.len(), "desfaz": s.pode_desfazer(), "refaz": s.pode_refazer(),
+        let e = json!({"valores": valores(a), "look": a.look, "proporcao": a.proporcao, "apagados": a.apagados.len(), "desfaz": s.pode_desfazer(), "refaz": s.pode_refazer(),
             "mudou": *a != Ajustes::default(), "largura": w, "altura": h, "original": [s.foto.largura, s.foto.altura], "ajustes": s.guardar()});
         devolve(env, &e.to_string())
     }
@@ -181,5 +194,93 @@ ponte! {
         let p: Vec<[f64; 2]> = v.as_chunks::<2>().0.to_vec();
         let m = match modo { 1 => ModoApagar::Contorno, 2 => ModoApagar::Linha, _ => ModoApagar::Pincel };
         Ok(trava(&*sessao(n)?).apagar(m, Vista::Inteira, &p, raio) as jboolean)
+    }
+
+    // ---- vídeo ----
+
+    // a tabela de cor de um clipe: lado³ cores RGB, vermelho variando primeiro; vazio se a cor não muda
+    Java_com_estudio_yrrc_Motor_lut(env, ajustes: JString<'l>, lado: jint) -> jbyteArray = std::ptr::null_mut(); {
+        let t = texto(env, &ajustes)?;
+        let a = if t.is_empty() { Ajustes::default() } else { Sessao::ler(&t)? };
+        let l = Lut::nova(&a, lado.clamp(2, 65) as usize).map(|l| l.cores).unwrap_or_default();
+        bytes(env, l.as_flattened())
+    }
+
+    Java_com_estudio_yrrc_Motor_filmeAbrir(env, json: JString<'l>) -> jlong = 0; {
+        let m = Montagem::abrir(&texto(env, &json)?)?;
+        let n = NUMERO.fetch_add(1, Ordering::Relaxed);
+        trava(&FILMES).insert(n, m);
+        Ok(n)
+    }
+
+    Java_com_estudio_yrrc_Motor_filmeFechar(_env, n: jlong) -> () = (); {
+        trava(&FILMES).remove(&n);
+        Ok(())
+    }
+
+    // devolve o item que deve ficar escolhido, ou 0
+    Java_com_estudio_yrrc_Motor_filmeFazer(env, n: jlong, a: JString<'l>) -> jlong = 0; {
+        let a = acao(env, &a)?;
+        filme(n, |m| Ok(m.fazer(&a)?.unwrap_or(0) as jlong))
+    }
+
+    Java_com_estudio_yrrc_Motor_filmeArrastar(env, n: jlong, a: JString<'l>) -> () = (); {
+        let a = acao(env, &a)?;
+        filme(n, |m| m.arrastar(&a))
+    }
+
+    // 0 solta o arrasto, 1 desfaz, 2 refaz
+    Java_com_estudio_yrrc_Motor_filmeHistorico(_env, n: jlong, o_que: jint) -> () = (); {
+        filme(n, |m| {
+            match o_que { 1 => m.desfazer(), 2 => m.refazer(), _ => m.soltar() }
+            Ok(())
+        })
+    }
+
+    // o filme e as contas que a tela e o tocador usam
+    Java_com_estudio_yrrc_Motor_filmeEstado(env, n: jlong) -> jstring = std::ptr::null_mut(); {
+        let e = filme(n, |m| {
+            let f = m.filme();
+            let e: Vec<Value> = (0..f.clipes.len()).map(|i| { let e = f.escurece(i); json!([e.0, e.1]) }).collect();
+            let tamanhos: Vec<Value> = [720, 1080, 2160].iter().map(|m| json!(f.tamanho(*m))).collect();
+            Ok(json!({"filme": f, "inicios": f.inicios(), "duracao": f.duracao(), "escurece": e, "valores": f.clipes.iter().map(|c| valores(&c.cor)).collect::<Vec<_>>(),
+                "tamanhos": tamanhos, "aspecto": f.aspecto(), "quadros": f.quadros(),
+                "desfaz": m.desfaz(), "refaz": m.refaz()}))
+        })?;
+        devolve(env, &e.to_string())
+    }
+
+    // ponto de encaixe perto de t, ou -1
+    Java_com_estudio_yrrc_Motor_filmeIma(_env, n: jlong, t: jlong, id: jlong, alcance: jlong) -> jlong = -1; {
+        filme(n, |m| Ok(m.filme().ima(t, id.max(0) as u64, alcance).unwrap_or(-1)))
+    }
+
+    Java_com_estudio_yrrc_Motor_filmes(env, pasta: JString<'l>) -> jstring = std::ptr::null_mut(); {
+        let l: Vec<Value> = Filmes::em(texto(env, &pasta)?).lista().into_iter()
+            .map(|f| json!({"id": f.id, "nome": f.nome, "quando": f.quando, "duracao": f.duracao})).collect();
+        devolve(env, &Value::from(l).to_string())
+    }
+
+    Java_com_estudio_yrrc_Motor_filmesNovo(env, pasta: JString<'l>) -> jstring = std::ptr::null_mut(); {
+        let id = Filmes::em(texto(env, &pasta)?).novo_id();
+        devolve(env, &id)
+    }
+
+    Java_com_estudio_yrrc_Motor_filmesLer(env, pasta: JString<'l>, id: JString<'l>) -> jstring = std::ptr::null_mut(); {
+        let f = Filmes::em(texto(env, &pasta)?).abrir(&texto(env, &id)?)?;
+        devolve(env, &json!({"nome": f.nome, "filme": f.filme}).to_string())
+    }
+
+    // capa: JPEG, ou vazio para manter a que havia
+    Java_com_estudio_yrrc_Motor_filmesGuardar(env, pasta: JString<'l>, id: JString<'l>, nome: JString<'l>, json: JString<'l>, capa: JByteArray<'l>) -> () = (); {
+        let (pasta, id, nome, json) = (texto(env, &pasta)?, texto(env, &id)?, texto(env, &nome)?, texto(env, &json)?);
+        let f: Filme = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let c = env.convert_byte_array(&capa).map_err(|e| e.to_string())?;
+        Filmes::em(pasta).guardar(&id, &nome, &f, (!c.is_empty()).then_some(&c))
+    }
+
+    Java_com_estudio_yrrc_Motor_filmesTirar(env, pasta: JString<'l>, id: JString<'l>) -> () = (); {
+        let p = texto(env, &pasta)?;
+        Filmes::em(p).tirar(&texto(env, &id)?)
     }
 }

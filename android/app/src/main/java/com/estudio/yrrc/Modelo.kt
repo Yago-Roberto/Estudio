@@ -28,6 +28,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import kotlin.math.sqrt
 
 /** Lado maior da cópia usada na tela. */
@@ -113,6 +116,11 @@ class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferr
     fun fechar() { pedidos.close(); miniaturas?.cancel(); Motor.fechar(n) }
 }
 
+/** O nome do arquivo, sem a extensão. */
+fun nomeDe(app: Context, uri: Uri, padrao: String): String = runCatching {
+    app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+}.getOrNull().let { it ?: uri.lastPathSegment?.substringAfterLast('/') }?.substringBeforeLast('.') ?: padrao
+
 class Modelo(private val app: Application) : AndroidViewModel(app) {
     private val projetos = Projetos(app)
     private val gravacao = Mutex()
@@ -123,7 +131,80 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
     private var espera: Job? = null
     private var guardado = ""
 
-    init { viewModelScope.launch { lista = withContext(Dispatchers.IO) { projetos.lista() } } }
+    private val pastaFilmes = File(app.filesDir, "filmes").path
+    var filmes by mutableStateOf<List<FilmeGuardado>>(emptyList()); private set
+    var video by mutableStateOf<EdicaoVideo?>(null); private set
+    private var filmeGuardado = ""
+
+    init { viewModelScope.launch { lista = withContext(Dispatchers.IO) { projetos.lista() }; filmes = withContext(Dispatchers.IO) { lerFilmes() } } }
+
+    private fun lerFilmes(): List<FilmeGuardado> = JSONArray(Motor.filmes(pastaFilmes)).let { a ->
+        List(a.length()) { a.getJSONObject(it).run { FilmeGuardado(getString("id"), getString("nome"), getLong("quando") * 1000, getLong("duracao")) } }
+    }
+
+    /** Começa um vídeo com esses arquivos. */
+    fun novoVideo(uris: List<Uri>) {
+        if (ocupado != null || uris.isEmpty()) return
+        ocupado = "Abrindo…"
+        viewModelScope.launch {
+            fechar()
+            runCatching {
+                val meus = withContext(Dispatchers.IO) { uris.map { Uri.parse(guardarAcesso(it)) } }
+                val id = withContext(Dispatchers.IO) { Motor.filmesNovo(pastaFilmes) }
+                mostrarVideo(id, nomeDe(app, uris.first(), "Vídeo"), "").acrescentar(meus)
+            }.onFailure { recado = "Não deu para abrir esses arquivos" }
+            ocupado = null
+        }
+    }
+
+    fun abrirVideo(id: String) {
+        if (ocupado != null) return
+        ocupado = "Abrindo…"
+        viewModelScope.launch {
+            fechar()
+            runCatching {
+                val j = JSONObject(withContext(Dispatchers.IO) { Motor.filmesLer(pastaFilmes, id) })
+                mostrarVideo(id, j.getString("nome"), j.getJSONObject("filme").toString())
+            }.onSuccess { filmeGuardado = it.filme.json }.onFailure { recado = it.message ?: "Não deu para abrir o projeto" }
+            ocupado = null
+        }
+    }
+
+    private fun mostrarVideo(id: String, nome: String, json: String) =
+        EdicaoVideo(app, id, nome, json, viewModelScope, { recado = it }) { depois() }.also { filmeGuardado = it.filme.json; video = it }
+
+    /** Põe mais arquivos no vídeo aberto. */
+    fun acrescentar(uris: List<Uri>, som: Boolean = false) {
+        val v = video ?: return
+        viewModelScope.launch {
+            val meus = runCatching { withContext(Dispatchers.IO) { uris.map { Uri.parse(guardarAcesso(it)) } } }.getOrElse { recado = "Não deu para abrir esse arquivo"; return@launch }
+            if (som) meus.forEach(v::acrescentarSom) else v.acrescentar(meus)
+        }
+    }
+
+    private suspend fun guardarVideo() {
+        val v = video ?: return
+        withContext(NonCancellable) {
+            gravacao.withLock {
+                val j = v.filme.json
+                if (j == filmeGuardado) return@withLock
+                runCatching {
+                    val capa = v.capa()
+                    filmes = withContext(Dispatchers.IO) { Motor.filmesGuardar(pastaFilmes, v.id, v.nome, j, capa); lerFilmes() }
+                    filmeGuardado = j
+                }.onFailure { recado = "Não deu para guardar o projeto" }
+            }
+        }
+    }
+
+    fun tirarFilme(id: String) {
+        viewModelScope.launch { filmes = withContext(Dispatchers.IO) { runCatching { Motor.filmesTirar(pastaFilmes, id) }; lerFilmes() } }
+    }
+
+    fun capaFilme(id: String) = File(pastaFilmes, "$id.jpg")
+
+    /** O app saiu da frente ou voltou: o tocador só existe com a tela à vista. */
+    fun aVista(sim: Boolean) { video?.let { if (it.progresso < 0) { if (sim) it.voltar() else it.parar() } } }
 
     fun abrir(uri: Uri, ferramenta: Ferramenta) {
         if (ocupado != null) return
@@ -135,7 +216,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
                     val origem = guardarAcesso(uri)
                     val bytes = app.contentResolver.openInputStream(Uri.parse(origem))?.use { it.readBytes() } ?: error("Não achei essa foto")
                     val antes = projetos.lista().find { it.origem == origem }
-                    Triple(Motor.abrir(bytes, LADO, antes?.ajustes ?: ""), origem, antes?.nome ?: nome(uri))
+                    Triple(Motor.abrir(bytes, LADO, antes?.ajustes ?: ""), origem, antes?.nome ?: nomeDe(app, uri, "Foto"))
                 }
             }.onSuccess { (n, origem, nome) ->
                 guardado = ""
@@ -163,16 +244,13 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun nome(uri: Uri): String = runCatching {
-        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    }.getOrNull().let { it ?: uri.lastPathSegment?.substringAfterLast('/') }?.substringBeforeLast('.') ?: "Foto"
-
     private fun depois() {
         espera?.cancel()
         espera = viewModelScope.launch { delay(1500); guardar() }
     }
 
     suspend fun guardar() {
+        guardarVideo()
         val e = edicao ?: return
         // sair da tela não pode cancelar a gravação no meio
         withContext(NonCancellable) {
@@ -198,6 +276,9 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
         val e = edicao
         edicao = null
         e?.fechar()
+        val v = video
+        video = null
+        v?.fechar()
     }
 
     fun voltar() { if (ocupado == null) viewModelScope.launch { fechar() } }
@@ -259,7 +340,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
         return uri
     }
 
-    override fun onCleared() { edicao?.fechar() }
+    override fun onCleared() { edicao?.fechar(); video?.fechar() }
 
     private companion object {
         /** O pico medido ao exportar fotos de 24 a 48 megapixels. */

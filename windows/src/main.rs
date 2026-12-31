@@ -3,7 +3,9 @@
 mod app;
 mod editor;
 mod icones;
+mod tocador;
 mod trabalho;
+mod video;
 mod visual;
 
 use eframe::egui::{IconData, ViewportBuilder};
@@ -40,6 +42,7 @@ fn marca() -> IconData {
 }
 
 fn main() -> eframe::Result {
+    cinema::preparar();
     let janela = ViewportBuilder::default().with_title("Estúdio").with_app_id("estudio").with_inner_size([1280.0, 820.0]).with_min_inner_size([880.0, 600.0]).with_icon(marca());
     let opcoes = eframe::NativeOptions { viewport: janela, ..Default::default() };
     eframe::run_native("Estúdio", opcoes, Box::new(|cc| Ok(Box::new(app::App::novo(&cc.egui_ctx, std::env::args_os().nth(1).map(Into::into))))))

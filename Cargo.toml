@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 default-members = ["nucleo"]
-members = ["nucleo", "windows", "ponte"]
+members = ["nucleo", "cinema", "windows", "ponte"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -17,6 +17,17 @@ lightcraft-geom = { git = "https://github.com/storytold/lightcraft", rev = "72cf
 lightcraft-pipeline = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
 lightcraft-raster = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
 lightcraft-raw = { git = "https://github.com/storytold/lightcraft", rev = "72cf178b73ca75a37e72b4267d8fa2fc8e356224" }
+
+# Motor de vídeo do Windows: FilmCraft v0.21.1 (MIT OR Apache-2.0), preso neste commit.
+filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-export = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-geom = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-platform = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-project = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-render = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
+filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "fe83bceacc9a6f808212da72866065186cff4f64" }
 
 [profile.dev]
 debug = "line-tables-only"

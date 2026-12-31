@@ -29,6 +29,21 @@ object Motor {
     @JvmStatic external fun puxarCorte(n: Long, x0: Double, y0: Double, x1: Double, y1: Double)
     @JvmStatic external fun apagar(n: Long, modo: Int, pontos: DoubleArray, raio: Double): Boolean
 
+    // vídeo: tempos em microssegundos, edições em JSON (a lista está em nucleo/src/filme.rs)
+    @JvmStatic external fun lut(ajustes: String, lado: Int): ByteArray
+    @JvmStatic external fun filmeAbrir(json: String): Long
+    @JvmStatic external fun filmeFechar(n: Long)
+    @JvmStatic external fun filmeFazer(n: Long, acao: String): Long
+    @JvmStatic external fun filmeArrastar(n: Long, acao: String)
+    @JvmStatic external fun filmeHistorico(n: Long, oQue: Int)
+    @JvmStatic external fun filmeEstado(n: Long): String
+    @JvmStatic external fun filmeIma(n: Long, t: Long, id: Long, alcance: Long): Long
+    @JvmStatic external fun filmes(pasta: String): String
+    @JvmStatic external fun filmesNovo(pasta: String): String
+    @JvmStatic external fun filmesLer(pasta: String, id: String): String
+    @JvmStatic external fun filmesGuardar(pasta: String, id: String, nome: String, json: String, capa: ByteArray)
+    @JvmStatic external fun filmesTirar(pasta: String, id: String)
+
     /** No Android os bytes são sempre RGBA; no computador, onde rodam os testes, a ordem é BGRA. */
     private val trocada by lazy {
         val f = ByteBuffer.wrap(byteArrayOf(-1, 0, 0, -1))
@@ -56,6 +71,7 @@ object Catalogo {
     val controles = j.getJSONArray("controles").let { a -> List(a.length()) { a.getJSONObject(it).run { Controle(getString("chave"), getString("nome"), getString("grupo"), getDouble("min").toFloat()) } } }
     val looks = j.getJSONArray("looks").let { a -> List(a.length()) { a.getString(it) } }
     val proporcoes = j.getJSONArray("proporcoes").let { a -> List(a.length()) { a.getJSONObject(it).getString("nome") } }
+    val quadros = j.getJSONArray("quadros").let { a -> List(a.length()) { a.getString(it) } }
 }
 
 /** Retrato da edição, lido do motor depois de cada mudança. */
