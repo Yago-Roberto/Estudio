@@ -89,6 +89,17 @@ impl Sessao {
         self.ajustes.mover_corte(dx, dy, zoom, w, h);
     }
 
+    pub fn puxar_corte(&mut self, p: [f64; 4]) {
+        self.ajustes.puxar_corte(p);
+        self.confirmar();
+    }
+
+    /// Volta a foto ao que era. Dá para desfazer.
+    pub fn reverter(&mut self) {
+        self.ajustes = Ajustes::default();
+        self.confirmar();
+    }
+
     /// Apaga o que foi marcado. Pontos de 0 a 1 na prévia `vista`; `raio` é fração do lado maior da prévia.
     pub fn apagar(&mut self, modo: ModoApagar, vista: Vista, pontos: &[[f64; 2]], raio: f64) -> bool {
         let (w, h) = self.foto.tamanho();

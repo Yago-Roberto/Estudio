@@ -1,4 +1,4 @@
-use crate::{Ajustes, Resultado, Sessao};
+use crate::{Ajustes, Foto, Resultado};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -41,13 +41,13 @@ impl Projetos {
         self.pasta.join(format!("{h:016x}.jpg"))
     }
 
-    pub fn guardar(&self, origem: &str, nome: &str, s: &Sessao) -> Resultado<()> {
+    pub fn guardar(&self, origem: &str, nome: &str, foto: &Foto, ajustes: &Ajustes) -> Resultado<()> {
         std::fs::create_dir_all(&self.pasta).map_err(|e| e.to_string())?;
-        gravar(&self.miniatura(origem), &s.foto.capa(&s.ajustes, 480)?)?;
+        gravar(&self.miniatura(origem), &foto.capa(ajustes, 480)?)?;
         let quando = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut l = self.lista();
         l.retain(|p| p.origem != origem);
-        l.insert(0, Projeto { origem: origem.into(), nome: nome.into(), ajustes: s.ajustes.clone(), quando });
+        l.insert(0, Projeto { origem: origem.into(), nome: nome.into(), ajustes: ajustes.clone(), quando });
         self.gravar_lista(&l)
     }
 

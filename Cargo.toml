@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["nucleo"]
+default-members = ["nucleo"]
+members = ["nucleo", "windows", "ponte"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,3 +25,8 @@ opt-level = 3
 [profile.release]
 strip = true
 lto = "thin"
+# Para testar no dia a dia: rápido de rodar e de compilar.
+[profile.teste]
+inherits = "release"
+lto = false
+incremental = true

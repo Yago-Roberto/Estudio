@@ -109,9 +109,9 @@ pub const LOOKS: &[(&str, &[(&str, f64)])] = &[
     ("P&B forte", &[("saturacao", -100.0), ("contraste", 42.0), ("claridade", 25.0), ("grao", 22.0)]),
 ];
 
-/// Proporções do corte: nome e largura/altura (`None`: a da própria foto).
+/// Proporções do corte: nome e largura/altura (`None`: a foto toda, com as alças soltas).
 pub const PROPORCOES: &[(&str, Option<f64>)] = &[
-    ("Original", None),
+    ("Livre", None),
     ("1:1", Some(1.0)),
     ("4:5", Some(4.0 / 5.0)),
     ("9:16", Some(9.0 / 16.0)),
@@ -195,6 +195,27 @@ impl Ajustes {
         } else if zoom != 1.0 {
             self.corte = novo.constrained(w, h);
         }
+    }
+
+    /// Puxa as alças: o corte vira o pedaço `[esquerda, topo, direita, base]` (0 a 1) do corte de agora.
+    pub fn puxar_corte(&mut self, p: [f64; 4]) {
+        if p.iter().any(|v| !v.is_finite()) {
+            return;
+        }
+        let [mut x0, y0, mut x1, y1] = p.map(|v| v.clamp(0.0, 1.0));
+        if self.espelho {
+            (x0, x1) = (1.0 - x1, 1.0 - x0);
+        }
+        let r = self.corte.rect;
+        let (nw, nh) = ((x1 - x0) * r.width(), (y1 - y0) * r.height());
+        if nw < 0.02 || nh < 0.02 {
+            return;
+        }
+        let novo = &mut self.corte.rect;
+        novo.x0 = r.x0 + x0 * r.width();
+        novo.y0 = r.y0 + y0 * r.height();
+        novo.x1 = novo.x0 + nw;
+        novo.y1 = novo.y0 + nh;
     }
 
     pub(crate) fn para_motor(&self, info: &SourceInfo) -> DevelopSettings {

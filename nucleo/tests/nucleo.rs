@@ -228,10 +228,10 @@ fn projetos_recentes() {
     let p = Projetos::em(&dir);
     assert!(p.lista().is_empty());
     let mut s = sessao(false);
-    p.guardar("a/praia.jpg", "praia", &s).unwrap();
+    p.guardar("a/praia.jpg", "praia", &s.foto, &s.ajustes).unwrap();
     s.definir("contraste", 12.0);
-    p.guardar("b/mata.jpg", "mata", &s).unwrap();
-    p.guardar("a/praia.jpg", "praia", &s).unwrap();
+    p.guardar("b/mata.jpg", "mata", &s.foto, &s.ajustes).unwrap();
+    p.guardar("a/praia.jpg", "praia", &s.foto, &s.ajustes).unwrap();
     let l = p.lista();
     assert_eq!(l.iter().map(|x| x.nome.as_str()).collect::<Vec<_>>(), ["praia", "mata"], "o último mexido vem primeiro");
     assert_eq!(l[0].ajustes.contraste, 12.0);
@@ -251,5 +251,25 @@ fn miniaturas_dos_looks_sao_diferentes() {
     assert_eq!((m[0].largura, m[0].altura), (120, 80));
     for i in 1..m.len() {
         assert!(m[i].pixels != m[0].pixels, "{}", LOOKS[i].0);
+    }
+}
+
+#[test]
+fn puxar_as_alcas_corta_o_pedaco_certo() {
+    for espelhada in [false, true] {
+        let mut s = sessao(true);
+        if espelhada {
+            s.espelhar();
+        }
+        // o poste fica em 0,6 da largura (0,4 espelhada): cada metade tem que ter ou não ter o poste
+        s.puxar_corte([0.0, 0.0, 0.5, 1.0]);
+        assert_eq!(s.foto.tamanho_final(&s.ajustes), (300, 400));
+        assert_eq!(vermelhos(&ver(&s, Vista::Editada)) > 1000, espelhada);
+        s.puxar_corte([0.2, 0.2, 0.2, 0.9]);
+        assert_eq!(s.foto.tamanho_final(&s.ajustes), (300, 400), "corte sem largura não vale");
+        s.reverter();
+        assert_eq!(s.ajustes, Ajustes::default());
+        s.desfazer();
+        assert_eq!(s.foto.tamanho_final(&s.ajustes), (300, 400));
     }
 }

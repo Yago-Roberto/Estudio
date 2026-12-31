@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 Yago Roberto Reis Costa
+package com.estudio.yrrc
+
+import android.app.ActivityManager
+import android.app.Application
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.sqrt
+
+/** Lado maior da cópia usada na tela. */
+private const val LADO = 2048
+
+enum class Ferramenta { Cortar, Looks, Ajustar, Apagar }
+
+private data class Pedido(val vista: Int, val w: Int, val h: Int, val rascunho: Boolean, val versao: Int)
+
+/** Uma foto aberta no motor e o que a tela mostra dela. */
+class Edicao(val n: Long, val origem: String, val nome: String, ferramenta: Ferramenta, private val escopo: CoroutineScope, private val mudou: () -> Unit) {
+    var estado by mutableStateOf(Estado(Motor.estado(n))); private set
+    var imagem by mutableStateOf<ImageBitmap?>(null); private set
+    /** De que vista é a [imagem]: o traço do apagador só vale sobre a foto inteira. */
+    var vista by mutableStateOf(Motor.EDITADA); private set
+    var looks by mutableStateOf<List<ImageBitmap>>(emptyList()); private set
+    var ferramenta by mutableStateOf(ferramenta); private set
+    var apagando by mutableStateOf(false); private set
+
+    private val pedidos = Channel<Pedido>(Channel.CONFLATED)
+    private var ultimo: Pedido? = null
+    private var versao = 0
+    private var original = false
+    private var mexendo = false
+    private var tam = 0 to 0
+    private var versaoApagar = Int.MAX_VALUE
+    private var miniaturas: Job? = null
+
+    init {
+        escopo.launch {
+            for (p in pedidos) {
+                // a foto pode ter sido fechada enquanto o pedido esperava
+                val b = withContext(Dispatchers.Default) { runCatching { Motor.imagens(Motor.previa(n, p.vista, p.w, p.h, p.rascunho)).first().asImageBitmap() } }
+                b.getOrNull()?.let { imagem = it; vista = p.vista }
+                if (p.versao >= versaoApagar) { apagando = false; versaoApagar = Int.MAX_VALUE }
+            }
+        }
+        refazerLooks()
+    }
+
+    fun tamanho(w: Int, h: Int) { tam = w.coerceIn(16, LADO) to h.coerceIn(16, LADO); pedir() }
+
+    private fun pedir() {
+        if (tam.first == 0) return
+        val v = if (original) Motor.ORIGINAL else if (ferramenta == Ferramenta.Apagar) Motor.INTEIRA else Motor.EDITADA
+        val p = Pedido(v, tam.first, tam.second, mexendo, versao)
+        if (p != ultimo) { ultimo = p; pedidos.trySend(p) }
+    }
+
+    private fun refazerLooks() {
+        miniaturas?.cancel()
+        miniaturas = escopo.launch {
+            delay(150)
+            looks = withContext(Dispatchers.Default) { runCatching { Motor.imagens(Motor.looks(n, 200)).map { it.asImageBitmap() } }.getOrDefault(looks) }
+        }
+    }
+
+    private fun mexer(vivo: Boolean = false, f: () -> Unit) {
+        f()
+        versao++
+        mexendo = vivo
+        estado = Estado(Motor.estado(n))
+        pedir()
+        if (!vivo) { refazerLooks(); mudou() }
+    }
+
+    /** Enquanto o dedo arrasta. Ao soltar, [soltar]. */
+    fun definir(chave: String, v: Float) = mexer(true) { Motor.definir(n, chave, v.toDouble()) }
+    fun moverCorte(dx: Float, dy: Float, zoom: Float) = mexer(true) { Motor.moverCorte(n, dx.toDouble(), dy.toDouble(), zoom.toDouble()) }
+    fun soltar() = acao("confirmar")
+    fun acao(nome: String, i: Int = 0) = mexer { Motor.acao(n, nome, i) }
+    fun puxarCorte(x0: Float, y0: Float, x1: Float, y1: Float) = mexer { Motor.puxarCorte(n, x0.toDouble(), y0.toDouble(), x1.toDouble(), y1.toDouble()) }
+
+    fun apagar(modo: Int, pontos: List<Offset>, raio: Float) {
+        val p = DoubleArray(pontos.size * 2) { (if (it % 2 == 0) pontos[it / 2].x else pontos[it / 2].y).toDouble() }
+        apagando = true
+        mexer { if (!Motor.apagar(n, modo, p, raio.toDouble())) apagando = false }
+        versaoApagar = versao
+    }
+
+    fun mostrarOriginal(sim: Boolean) { original = sim; pedir() }
+    fun trocar(f: Ferramenta) { ferramenta = f; original = false; pedir() }
+    fun fechar() { pedidos.close(); miniaturas?.cancel(); Motor.fechar(n) }
+}
+
+class Modelo(private val app: Application) : AndroidViewModel(app) {
+    private val projetos = Projetos(app)
+    private val gravacao = Mutex()
+    var lista by mutableStateOf<List<Projeto>>(emptyList()); private set
+    var edicao by mutableStateOf<Edicao?>(null); private set
+    var ocupado by mutableStateOf<String?>(null); private set
+    var recado by mutableStateOf<String?>(null)
+    private var espera: Job? = null
+    private var guardado = ""
+
+    init { viewModelScope.launch { lista = withContext(Dispatchers.IO) { projetos.lista() } } }
+
+    fun abrir(uri: Uri, ferramenta: Ferramenta) {
+        if (ocupado != null) return
+        ocupado = "Abrindo a foto…"
+        viewModelScope.launch {
+            fechar()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val origem = guardarAcesso(uri)
+                    val bytes = app.contentResolver.openInputStream(Uri.parse(origem))?.use { it.readBytes() } ?: error("Não achei essa foto")
+                    val antes = projetos.lista().find { it.origem == origem }
+                    Triple(Motor.abrir(bytes, LADO, antes?.ajustes ?: ""), origem, antes?.nome ?: nome(uri))
+                }
+            }.onSuccess { (n, origem, nome) ->
+                guardado = ""
+                edicao = Edicao(n, origem, nome, ferramenta, viewModelScope) { depois() }
+                depois()
+            }.onFailure {
+                recado = if (it is IllegalStateException) it.message else "Não achei essa foto. Ela foi movida ou apagada?"
+            }
+            ocupado = null
+        }
+    }
+
+    /** Pede para poder reabrir a foto depois. Se quem mandou não deixa, fica uma cópia no app. */
+    private fun guardarAcesso(uri: Uri): String {
+        if (uri.scheme == "file") return uri.toString()
+        val r = app.contentResolver
+        if (r.persistedUriPermissions.any { it.uri == uri }) return uri.toString()
+        return try {
+            r.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            uri.toString()
+        } catch (_: SecurityException) {
+            val f = projetos.copia(uri.toString())
+            if (!f.exists()) r.openInputStream(uri)?.use { e -> f.outputStream().use { e.copyTo(it) } }
+            Uri.fromFile(f).toString()
+        }
+    }
+
+    private fun nome(uri: Uri): String = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull().let { it ?: uri.lastPathSegment?.substringAfterLast('/') }?.substringBeforeLast('.') ?: "Foto"
+
+    private fun depois() {
+        espera?.cancel()
+        espera = viewModelScope.launch { delay(1500); guardar() }
+    }
+
+    suspend fun guardar() {
+        val e = edicao ?: return
+        // sair da tela não pode cancelar a gravação no meio
+        withContext(NonCancellable) {
+            gravacao.withLock {
+                val a = e.estado.ajustes
+                if (guardado == e.origem + a) return@withLock
+                runCatching {
+                    lista = withContext(Dispatchers.IO) {
+                        projetos.guardar(Projeto(e.origem, e.nome, a, System.currentTimeMillis()), Motor.capa(e.n, 480))
+                        projetos.lista()
+                    }
+                    guardado = e.origem + a
+                }.onFailure { recado = "Não deu para guardar o projeto" }
+            }
+        }
+    }
+
+    fun guardarAgora() { viewModelScope.launch { guardar() } }
+
+    private suspend fun fechar() {
+        espera?.cancel()
+        guardar()
+        val e = edicao
+        edicao = null
+        e?.fechar()
+    }
+
+    fun voltar() { if (ocupado == null) viewModelScope.launch { fechar() } }
+
+    fun tirar(p: Projeto) {
+        viewModelScope.launch {
+            lista = withContext(Dispatchers.IO) { projetos.tirar(p.origem); projetos.lista() }
+            try { app.contentResolver.releasePersistableUriPermission(Uri.parse(p.origem), Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+        }
+    }
+
+    fun capa(p: Projeto) = projetos.capa(p.origem)
+
+    /** Salva uma cópia em Imagens/Estudio. A original não muda. */
+    fun salvar(png: Boolean = false, qualidade: Int = 95, lado: Int = 0, pronta: (Uri) -> Unit = {}) {
+        val e = edicao ?: return
+        if (ocupado != null) return
+        ocupado = "Salvando…"
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    val teto = ladoQueCabe(e.estado)
+                    val l = if (teto == 0) lado else if (lado == 0) teto else minOf(lado, teto)
+                    gravarNaGaleria(Motor.exportar(e.n, png, qualidade, l), e.nome, png) to (l != lado)
+                }
+            }.onSuccess { (uri, menor) ->
+                recado = if (menor) "Salva em Imagens/Estudio, menor que a original: faltou memória para o tamanho cheio" else "Salva em Imagens/Estudio"
+                pronta(uri)
+            }.onFailure { recado = (it as? IllegalStateException)?.message ?: "Não deu para salvar a foto" }
+            ocupado = null
+        }
+    }
+
+    /** Fotos enormes não cabem na memória do celular: devolve o lado maior que cabe, ou 0 se cabe inteira. */
+    private fun ladoQueCabe(e: Estado): Int {
+        val m = ActivityManager.MemoryInfo()
+        (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(m)
+        val (maior, pixels) = e.original
+        val cabem = m.availMem * 0.75 / BYTES_POR_PIXEL
+        return if (pixels <= cabem) 0 else (maxOf(e.largura, e.altura) * sqrt(cabem / pixels)).toInt().coerceIn(1024, maior)
+    }
+
+    private fun gravarNaGaleria(b: ByteArray, nome: String, png: Boolean): Uri {
+        val r = app.contentResolver
+        val v = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$nome-editada" + if (png) ".png" else ".jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Estudio")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: error("Não deu para salvar a foto")
+        try {
+            (r.openOutputStream(uri) ?: error("Não deu para salvar a foto")).use { it.write(b) }
+            r.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            r.delete(uri, null, null)
+            throw e
+        }
+        return uri
+    }
+
+    override fun onCleared() { edicao?.fechar() }
+
+    private companion object {
+        /** O pico medido ao exportar fotos de 24 a 48 megapixels. */
+        const val BYTES_POR_PIXEL = 48.0
+    }
+}
