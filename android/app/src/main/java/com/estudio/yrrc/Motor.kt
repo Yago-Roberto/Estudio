@@ -54,6 +54,44 @@ object Motor {
     @JvmStatic external fun filmesGuardar(pasta: String, id: String, nome: String, json: String, capa: ByteArray)
     @JvmStatic external fun filmesTirar(pasta: String, id: String)
 
+    // áudio: tempos em quadros de 48 kHz, edições em JSON (a lista está em som/src/mesa.rs)
+    @JvmStatic external fun mesaCatalogo(): String
+    @JvmStatic external fun mesaAbrir(pasta: String, id: String): Long
+    @JvmStatic external fun mesaFechar(n: Long)
+    @JvmStatic external fun mesaFazer(n: Long, acao: String): String
+    @JvmStatic external fun mesaArrastar(n: Long, acao: String)
+    @JvmStatic external fun mesaHistorico(n: Long, oQue: Int)
+    @JvmStatic external fun mesaEstado(n: Long): String
+    @JvmStatic external fun mesaIma(n: Long, t: Long, sem: Long, alcance: Long): Long
+    @JvmStatic external fun mesaImportar(n: Long, fd: Int, nome: String, ext: String): String
+    @JvmStatic external fun mesaProgresso(n: Long): Int
+    @JvmStatic external fun mesaCancelar(n: Long)
+    @JvmStatic external fun mesaOnda(n: Long, pedaco: Long, de: Long, ate: Long, colunas: Int): ByteArray
+    @JvmStatic external fun mesaMapa(n: Long, colunas: Int): ByteArray
+    @JvmStatic external fun mesaOndaPronta(n: Long, faixa: Long, de: Long, ate: Long, colunas: Int, sem: Long): ByteArray
+    @JvmStatic external fun mesaEspectro(n: Long, faixa: Long, t: Long, colunas: Int): FloatArray
+    @JvmStatic external fun mesaCurva(valores: String, pontos: Int): FloatArray
+    @JvmStatic external fun mesaAmostra(n: Long, alvo: String, efeito: Long, faixa: Long, de: Long, ate: Long)
+    @JvmStatic external fun mesaNormalizar(n: Long, alvo: String)
+    @JvmStatic external fun mesaTocar(n: Long, t: Long)
+    @JvmStatic external fun mesaModo(n: Long, de: Long, ate: Long, sem: Long)
+    @JvmStatic external fun mesaBloco(n: Long, saida: FloatArray): Long
+    @JvmStatic external fun mesaGravar(n: Long, taxa: Int)
+    @JvmStatic external fun mesaGravarBloco(n: Long, som: FloatArray, quantos: Int, canais: Int)
+    @JvmStatic external fun mesaGravando(n: Long, pontos: Int): FloatArray
+    @JvmStatic external fun mesaGravarFim(n: Long, guardar: Boolean): String
+    @JvmStatic external fun mesaExportar(n: Long, pedido: String, para: String)
+    @JvmStatic external fun mesaEntregar(n: Long, para: String): Long
+    @JvmStatic external fun mesaTamanho(n: Long, pedido: String): Long
+    @JvmStatic external fun mesas(pasta: String): String
+    @JvmStatic external fun mesasNovo(pasta: String): String
+    @JvmStatic external fun mesasNome(pasta: String, id: String): String
+    @JvmStatic external fun mesaGuardar(n: Long, pasta: String, id: String, nome: String)
+    @JvmStatic external fun mesasTirar(pasta: String, id: String)
+    @JvmStatic external fun filmesSomNovo(pasta: String, mesa: String): String
+    @JvmStatic external fun filmesMesaDoSom(origem: String): String
+    @JvmStatic external fun filmesLimparSons(pasta: String)
+
     /** No Android os bytes são sempre RGBA; no computador, onde rodam os testes, a ordem é BGRA. */
     private val trocada by lazy {
         val f = ByteBuffer.wrap(byteArrayOf(-1, 0, 0, -1))
@@ -80,7 +118,7 @@ class Controle(
 
 class TipoMascara(val chave: String, val nome: String, val procura: Boolean, val forma: List<String>)
 
-private fun <T> JSONArray.lista(f: JSONArray.(Int) -> T): List<T> = List(length()) { f(it) }
+internal fun <T> JSONArray.lista(f: JSONArray.(Int) -> T): List<T> = List(length()) { f(it) }
 
 /** As listas que o motor oferece: é ele quem manda, para o celular e o Windows terem o mesmo. */
 object Catalogo {

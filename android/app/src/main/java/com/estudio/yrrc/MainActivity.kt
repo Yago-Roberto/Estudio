@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             // o editor é sempre escuro, para a cor da foto não enganar
-            val escuro = modelo.edicao != null || modelo.video != null || isSystemInDarkTheme()
+            val escuro = modelo.edicao != null || modelo.video != null || modelo.audio != null || isSystemInDarkTheme()
             LaunchedEffect(escuro) {
                 val barra = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { escuro }
                 enableEdgeToEdge(barra, barra)
@@ -45,7 +45,12 @@ class MainActivity : ComponentActivity() {
         }
         // só arquivos de outros apps: um endereço file: poderia apontar para dentro deste
         if (uri?.scheme != "content") return
-        if ((contentResolver.getType(uri) ?: i.type).orEmpty().startsWith("video/")) modelo.novoVideo(listOf(uri)) else modelo.abrir(uri, Ferramenta.Ajustar)
+        val tipo = (contentResolver.getType(uri) ?: i.type).orEmpty()
+        when {
+            tipo.startsWith("video/") -> modelo.novoVideo(listOf(uri))
+            tipo.startsWith("audio/") -> modelo.novoAudio(listOf(uri))
+            else -> modelo.abrir(uri, Ferramenta.Ajustar)
+        }
     }
 
     override fun onStart() {

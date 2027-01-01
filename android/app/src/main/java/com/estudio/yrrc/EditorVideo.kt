@@ -102,7 +102,7 @@ fun EditorVideo(m: Modelo, e: EdicaoVideo) {
     val palco = @Composable { mod: Modifier -> PalcoVideo(e, mod) }
     val comandos = @Composable { Comandos(e, cheia) { cheia = !cheia } }
     val linha = @Composable { mod: Modifier -> LinhaTempo(e, mais, mod) }
-    val ferramentas = @Composable { Ferramentas(e, { painel = it }) { sons.launch(arrayOf("audio/*", "video/*")) } }
+    val ferramentas = @Composable { Ferramentas(m, e, { painel = it }) { sons.launch(arrayOf("audio/*", "video/*")) } }
     val aberto = @Composable { mod: Modifier -> Aberto(e, painel, mod) { painel = Painel.NENHUM } }
     val segura = WindowInsets.safeDrawing
     val temPainel = painel != Painel.NENHUM
@@ -183,7 +183,7 @@ fun EditorVideo(m: Modelo, e: EdicaoVideo) {
 
 /** A tela não apaga enquanto o vídeo toca ou é exportado. */
 @Composable
-private fun TelaAcesa(sim: Boolean) {
+fun TelaAcesa(sim: Boolean) {
     val w = LocalActivity.current?.window
     DisposableEffect(sim) {
         if (sim) w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -265,49 +265,50 @@ private fun MolduraTexto(e: EdicaoVideo, t: Texto) = BoxWithConstraints(Modifier
 // ---- ferramentas ----
 
 @Composable
-private fun Ferramentas(e: EdicaoVideo, abrir: (Painel) -> Unit, som: () -> Unit) {
+private fun Ferramentas(m: Modelo, e: EdicaoVideo, abrir: (Painel) -> Unit, som: () -> Unit) {
     val i = e.item
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp, 4.dp), Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
-        Botao("tesoura", "Dividir", e.filme.duracao > 0) { e.dividir() }
+        BotaoFerramenta("tesoura", "Dividir", e.filme.duracao > 0) { e.dividir() }
         when (i) {
             null -> {
-                Botao("texto", "Texto") {
+                BotaoFerramenta("texto", "Texto") {
                     e.fazer(acao("acrescentar_texto", "texto" to org.json.JSONObject().put("texto", "Texto").put("inicio", e.pos.coerceAtMost((e.filme.duracao - SEGUNDO).coerceAtLeast(0)))))
                     abrir(Painel.ESCREVER)
                 }
-                Botao("musica", "Som", f = som)
-                Botao("proporcao", "Formato") { abrir(Painel.FORMATO) }
+                BotaoFerramenta("musica", "Som", f = som)
+                BotaoFerramenta("proporcao", "Formato") { abrir(Painel.FORMATO) }
             }
             is Clipe -> {
-                if (!i.foto) Botao("velocidade", "Velocidade") { abrir(Painel.VELOCIDADE) }
-                if (i.temSom) Botao("volume", "Volume") { abrir(Painel.VOLUME) }
-                Botao("dial", "Cor") { abrir(Painel.COR) }
-                Botao("looks", "Looks") { abrir(Painel.LOOKS) }
-                if (i.inicio > 0) Botao("passagem", "Passagem") { abrir(Painel.PASSAGEM) }
-                Botao("encher", if (i.preencher) "Caber" else "Encher") { e.fazer(acao("preencher", "id" to i.id, "valor" to !i.preencher)) }
-                Botao("girar", "Girar") { e.fazer(acao("girar", "id" to i.id)) }
-                if (i.temSom && !i.mudo) Botao("musica", "Separar som") { e.fazer(acao("separar_som", "id" to i.id)) }
+                if (!i.foto) BotaoFerramenta("velocidade", "Velocidade") { abrir(Painel.VELOCIDADE) }
+                if (i.temSom) BotaoFerramenta("volume", "Volume") { abrir(Painel.VOLUME) }
+                BotaoFerramenta("dial", "Cor") { abrir(Painel.COR) }
+                BotaoFerramenta("looks", "Looks") { abrir(Painel.LOOKS) }
+                if (i.inicio > 0) BotaoFerramenta("passagem", "Passagem") { abrir(Painel.PASSAGEM) }
+                BotaoFerramenta("encher", if (i.preencher) "Caber" else "Encher") { e.fazer(acao("preencher", "id" to i.id, "valor" to !i.preencher)) }
+                BotaoFerramenta("girar", "Girar") { e.fazer(acao("girar", "id" to i.id)) }
+                if (i.temSom && !i.mudo) BotaoFerramenta("musica", "Separar som") { e.fazer(acao("separar_som", "id" to i.id)) }
             }
             is Som -> {
-                Botao("volume", "Volume") { abrir(Painel.VOLUME) }
-                Botao("suavizar", "Suavizar") { abrir(Painel.SUAVIZAR) }
-                Botao("velocidade", "Velocidade") { abrir(Painel.VELOCIDADE) }
+                BotaoFerramenta("volume", "Volume") { abrir(Painel.VOLUME) }
+                BotaoFerramenta("suavizar", "Suavizar") { abrir(Painel.SUAVIZAR) }
+                BotaoFerramenta("velocidade", "Velocidade") { abrir(Painel.VELOCIDADE) }
+                BotaoFerramenta("onda", "Editar no áudio") { m.levarAoAudio(i) }
             }
             is Texto -> {
-                Botao("lapis", "Escrever") { abrir(Painel.ESCREVER) }
-                Botao("letra", "Tamanho") { abrir(Painel.LETRA) }
-                Botao("cor", "Cor") { abrir(Painel.TINTA) }
+                BotaoFerramenta("lapis", "Escrever") { abrir(Painel.ESCREVER) }
+                BotaoFerramenta("letra", "Tamanho") { abrir(Painel.LETRA) }
+                BotaoFerramenta("cor", "Cor") { abrir(Painel.TINTA) }
             }
         }
         if (i != null) {
-            Botao("duplicar", "Duplicar") { e.fazer(acao("duplicar", "id" to i.id)) }
-            Botao("lixo", "Apagar") { e.fazer(acao("tirar", "id" to i.id)) }
+            BotaoFerramenta("duplicar", "Duplicar") { e.fazer(acao("duplicar", "id" to i.id)) }
+            BotaoFerramenta("lixo", "Apagar") { e.fazer(acao("tirar", "id" to i.id)) }
         }
     }
 }
 
 @Composable
-private fun Botao(icone: String, nome: String, ligado: Boolean = true, f: () -> Unit) = Column(
+fun BotaoFerramenta(icone: String, nome: String, ligado: Boolean = true, f: () -> Unit) = Column(
     Modifier.widthIn(min = 68.dp).height(60.dp).clip(RoundedCornerShape(18.dp)).clickable(ligado, role = Role.Button, onClick = f).padding(horizontal = 6.dp),
     Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
 ) {
@@ -329,10 +330,10 @@ private fun Aberto(e: EdicaoVideo, p: Painel, mod: Modifier, fechar: () -> Unit)
     }
     val id = i?.id ?: 0L
     when (p) {
-        Painel.FORMATO -> Fichas(Catalogo.quadros, e.filme.quadro) { e.fazer(acao("quadro", "valor" to it)) }
+        Painel.FORMATO -> FichasCentro(Catalogo.quadros, e.filme.quadro) { e.fazer(acao("quadro", "valor" to it)) }
         Painel.VELOCIDADE -> {
             val v = when (i) { is Clipe -> i.velocidade; is Som -> i.velocidade; else -> 1.0 }
-            Fichas(listOf("0,25×", "0,5×", "1×", "1,5×", "2×", "4×"), listOf(0.25, 0.5, 1.0, 1.5, 2.0, 4.0).indexOf(v)) { e.fazer(acao("velocidade", "id" to id, "valor" to listOf(0.25, 0.5, 1.0, 1.5, 2.0, 4.0)[it])) }
+            FichasCentro(listOf("0,25×", "0,5×", "1×", "1,5×", "2×", "4×"), listOf(0.25, 0.5, 1.0, 1.5, 2.0, 4.0).indexOf(v)) { e.fazer(acao("velocidade", "id" to id, "valor" to listOf(0.25, 0.5, 1.0, 1.5, 2.0, 4.0)[it])) }
             Numero(e, "Velocidade", (v * 100).toFloat(), 25f, 400f, 100f, "%") { acao("velocidade", "id" to id, "valor" to it / 100.0) }
         }
         Painel.VOLUME -> {
@@ -347,7 +348,7 @@ private fun Aberto(e: EdicaoVideo, p: Painel, mod: Modifier, fechar: () -> Unit)
         }
         Painel.PASSAGEM -> if (i is Clipe) Decimos(e, "Duração", i.passagem, 40f) { acao("passagem", "id" to id, "valor" to it) }
         Painel.LOOKS -> if (i is Clipe) {
-            Fichas(Catalogo.looks, i.look) { e.fazer(acao("look", "id" to id, "valor" to it)) }
+            FichasCentro(Catalogo.looks, i.look) { e.fazer(acao("look", "id" to id, "valor" to it)) }
             if (i.look > 0) Numero(e, "Força", i.valor("look_forca"), 0f, 100f, 100f, "%", cor = id) { acao("cor", "id" to id, "chave" to "look_forca", "valor" to it.toDouble()) }
         }
         Painel.COR -> if (i is Clipe) PainelCor(e, i)
@@ -415,7 +416,7 @@ private fun Decimos(e: EdicaoVideo, nome: String, us: Long, teto: Float, a: (Lon
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Fichas(nomes: List<String>, escolhida: Int, escolher: (Int) -> Unit) =
+fun FichasCentro(nomes: List<String>, escolhida: Int, escolher: (Int) -> Unit) =
     FlowRow(Modifier.widthIn(max = 600.dp).padding(16.dp, 6.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp)) { nomes.forEachIndexed { i, nome -> Opcao(nome, i == escolhida) { escolher(i) } } }
 
 @Composable
@@ -447,5 +448,5 @@ private fun Exportar(e: EdicaoVideo, fechar: () -> Unit) {
 }
 
 @Composable
-private fun BotaoDialogo(nome: String, mod: Modifier = Modifier, f: () -> Unit) =
+fun BotaoDialogo(nome: String, mod: Modifier = Modifier, f: () -> Unit) =
     Text(nome, mod.clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = f).padding(18.dp, 10.dp), Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

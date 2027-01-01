@@ -159,3 +159,26 @@ fn projetos_de_video_ficam_guardados() {
     assert!(l.lista().is_empty() && l.abrir(&id).is_err());
     std::fs::remove_dir_all(&p).unwrap();
 }
+
+#[test]
+fn som_volta_do_editor_de_audio() {
+    let pasta = std::env::temp_dir().join(format!("estudio-sons-{}", std::process::id()));
+    let f = nucleo::Filmes::em(&pasta);
+    let mesa = f.novo_id();
+    let (a, b) = (f.som_novo(&mesa).unwrap(), pasta.join("sons/0123456789a-0123456789b.wav"));
+    std::fs::write(&a, b"a").unwrap();
+    std::fs::write(&b, b"b").unwrap();
+    assert_eq!(nucleo::Filmes::mesa_do_som(&a.to_string_lossy()), Some(mesa.as_str()));
+    assert_eq!(nucleo::Filmes::mesa_do_som("/sdcard/Music/minha-musica.wav"), None);
+
+    let mut m = Montagem::abrir("").unwrap();
+    let s = nucleo::filme::Som { origem: "x.mp3".into(), total: 10_000_000, entrada: 2_000_000, saida: 6_000_000, sobe: 3_000_000, ..Default::default() };
+    let id = m.fazer(&Acao::AcrescentarSom { som: s }).unwrap().unwrap();
+    m.fazer(&Acao::TrocarSom { id, origem: a.to_string_lossy().into(), total: 2_000_000 }).unwrap();
+    let s = &m.filme().sons[0];
+    assert_eq!((s.entrada, s.saida, s.sobe), (0, 2_000_000, 2_000_000));
+    f.guardar("abc", "Filme", m.filme(), None).unwrap();
+    f.limpar_sons();
+    assert!(a.exists() && !b.exists());
+    std::fs::remove_dir_all(&pasta).unwrap();
+}

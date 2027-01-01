@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "cinema"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "filmcraft-codecs",
  "filmcraft-export",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "estudio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cinema",
  "cpal",
@@ -1900,6 +1900,7 @@ dependencies = [
  "image",
  "nucleo",
  "rfd",
+ "som",
 ]
 
 [[package]]
@@ -3872,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "nucleo"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "lightcraft-codecs",
@@ -4620,11 +4621,13 @@ dependencies = [
 
 [[package]]
 name = "ponte"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jni 0.21.1",
  "nucleo",
+ "serde",
  "serde_json",
+ "som",
 ]
 
 [[package]]
@@ -5305,7 +5308,7 @@ dependencies = [
 
 [[package]]
 name = "som"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "craft-audio",
  "craft-audio-dsp",

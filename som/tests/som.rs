@@ -432,3 +432,30 @@ fn projeto_estragado_nao_derruba() {
     a.fazer(&Acao::Duplicar { ids: vec![2] }).unwrap();
     assert_ne!(a.mesa().faixas[0].pedacos[0].id, a.mesa().faixas[0].pedacos[1].id);
 }
+
+#[test]
+fn tela_de_efeito_vale_por_um_passo_e_cancela() {
+    let (_p, a) = com("marca", &[(48000, &tom(440.0, 0.3), 2.0)]);
+    let f = a.mesa().faixas[0].id;
+    let alvo = Alvo { faixa: Some(f), pedacos: vec![] };
+    let antes = a.mesa();
+    let mexer = || {
+        a.edicao().marcar();
+        a.fazer(&Acao::PorEfeito { alvo: alvo.clone(), tipo: TipoEfeito::Compressor }).unwrap();
+        let e = a.mesa().faixas[0].efeitos[0].id;
+        a.fazer(&Acao::ValorEfeito { alvo: alvo.clone(), efeito: e, valores: [("forca".to_string(), 8.0)].into() }).unwrap();
+        e
+    };
+    mexer();
+    a.edicao().cancelar();
+    assert_eq!(a.mesa().faixas, antes.faixas);
+    let e = mexer();
+    // sem o efeito, a onda é a de antes
+    let limpa = a.onda_pronta(f, 0, 2 * S, 50, Some(e)).unwrap();
+    let com = a.onda_pronta(f, 0, 2 * S, 50, None).unwrap();
+    assert!((limpa[25][0] - 0.3).abs() < 0.01 && (com[25][0] - 0.3).abs() > 0.02);
+    a.edicao().aplicar();
+    assert_eq!(a.mesa().faixas[0].efeitos[0].valor("forca"), 8.0);
+    a.edicao().desfazer();
+    assert_eq!(a.mesa().faixas, antes.faixas);
+}

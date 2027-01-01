@@ -174,6 +174,8 @@ pub enum Acao {
     CorEmTodos { id: u64 },
     /// Passa o som do clipe para a faixa de sons.
     SepararSom { id: u64 },
+    /// O som volta do editor de áudio num arquivo novo, que toca inteiro.
+    TrocarSom { id: u64, origem: String, total: i64 },
     Escrever { id: u64, texto: String },
     Posicionar { id: u64, x: f64, y: f64 },
     Letra { id: u64, tamanho: f64 },
@@ -437,6 +439,17 @@ impl Filme {
                 };
                 self.sons.push(s);
                 Ok(Some(novo))
+            }
+            Acao::TrocarSom { id, origem, total } => {
+                if *total <= 0 {
+                    return Err("Esse som está vazio".into());
+                }
+                let s = self.som_mut(*id)?;
+                (s.origem, s.total, s.entrada, s.saida) = (origem.clone(), *total, 0, *total);
+                let d = s.duracao();
+                s.sobe = s.sobe.clamp(0, d);
+                s.desce = s.desce.clamp(0, d - s.sobe);
+                Ok(Some(*id))
             }
             Acao::Escrever { id, texto } => {
                 self.texto_mut(*id)?.texto = texto.chars().take(500).collect();

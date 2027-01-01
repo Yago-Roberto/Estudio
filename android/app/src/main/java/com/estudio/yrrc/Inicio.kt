@@ -7,11 +7,13 @@ import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,8 +80,10 @@ fun App(m: Modelo) {
     val fundo = rememberFundo()
     CompositionLocalProvider(LocalFundo provides fundo) { Box(Modifier.fillMaxSize().atrasDoVidro(fundo).background(MaterialTheme.colorScheme.background)) {
         val v = m.video
-        if (v != null || e != null) Brilho(if (v != null) v.miniaturas.values.firstOrNull() else e?.imagem.takeIf { e?.ferramenta != Ferramenta.Mascaras })
-        if (v != null) EditorVideo(m, v) else if (e != null) Editor(m, e) else Inicio(m)
+        val a = m.audio
+        if (a != null) Brilho(null, if (a.gravando != null) Color(0xFFB02A30) to Color(0xFF7A2A6E) else Color(0xFF1B7A55) to Color(0xFF4A3FC4))
+        else if (v != null || e != null) Brilho(if (v != null) v.miniaturas.values.firstOrNull() else e?.imagem.takeIf { e?.ferramenta != Ferramenta.Mascaras })
+        if (a != null) EditorAudio(m, a) else if (v != null) EditorVideo(m, v) else if (e != null) Editor(m, e) else Inicio(m)
         val texto = m.ocupado ?: m.recado
         if (m.ocupado == null && m.recado != null) LaunchedEffect(m.recado) { delay(4000); m.recado = null }
         AnimatedVisibility(texto != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp, 96.dp), enter = fadeIn(), exit = fadeOut()) {
@@ -99,16 +103,20 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
     // janela baixa: celular deitado ou tela dividida
     val baixa = maxHeight < 480.dp
     val larga = maxWidth >= 840.dp
+    val espacosa = maxWidth >= 600.dp
     val cores = MaterialTheme.colorScheme
     var ferramenta by rememberSaveable { mutableStateOf(Ferramenta.Ajustar) }
     val galeria = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) m.abrir(it, ferramenta) }
     val arquivos = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.abrir(it, Ferramenta.Ajustar) }
     val clipes = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { m.novoVideo(it) }
+    val sons = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) m.novoAudio(it) }
+    val microfone = rememberMicrofone(m) { m.novoAudio(emptyList()) { m.audio?.gravar() } }
     fun escolher(f: Ferramenta) {
         ferramenta = f
         galeria.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
     }
-    val recentes = remember(m.lista, m.filmes) { (m.lista + m.filmes).sortedByDescending { if (it is Projeto) it.quando else (it as FilmeGuardado).quando } }
+    fun quando(p: Any) = when (p) { is Projeto -> p.quando; is FilmeGuardado -> p.quando; else -> (p as MesaGuardada).quando }
+    val recentes = remember(m.lista, m.filmes, m.mesas) { (m.lista + m.filmes + m.mesas).sortedByDescending(::quando) }
     LazyVerticalGrid(
         GridCells.Adaptive(if (larga) 220.dp else 160.dp), Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
         contentPadding = PaddingValues(if (larga) 32.dp else 12.dp, 0.dp, if (larga) 32.dp else 12.dp, 32.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -117,13 +125,23 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
             Box(Modifier.fillMaxWidth().height(if (baixa) 84.dp else 190.dp), Alignment.Center) { Text("Estúdio", Modifier.semantics { heading() }, fontSize = if (baixa) 28.sp else 38.sp, fontWeight = FontWeight.SemiBold) }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.wrapContentWidth().widthIn(max = 640.dp), Arrangement.spacedBy(10.dp)) {
-                Acao("foto", "Editar foto") { escolher(Ferramenta.Ajustar) }
-                Acao("video", "Editar vídeo") { clipes.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
-                Acao("apagar", "Apagar objeto") { escolher(Ferramenta.Apagar) }
-                // o seletor de fotos nem sempre mostra RAW; pelos arquivos dá para abrir qualquer um
-                Acao("pasta", "Abrir RAW") { arquivos.launch(arrayOf("image/*", "application/octet-stream")) }
+            val de = @Composable { mod: Modifier ->
+                Row(mod, Arrangement.spacedBy(10.dp)) {
+                    Acao("foto", "Editar foto") { escolher(Ferramenta.Ajustar) }
+                    Acao("video", "Editar vídeo") { clipes.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
+                    Acao("onda", "Editar áudio") { sons.launch(TIPOS_SOM) }
+                }
             }
+            val outras = @Composable { mod: Modifier ->
+                Row(mod, Arrangement.spacedBy(10.dp)) {
+                    Acao("apagar", "Apagar objeto") { escolher(Ferramenta.Apagar) }
+                    // o seletor de fotos nem sempre mostra RAW; pelos arquivos dá para abrir qualquer um
+                    Acao("pasta", "Abrir RAW") { arquivos.launch(arrayOf("image/*", "application/octet-stream")) }
+                    Acao("micro", "Gravar", microfone)
+                }
+            }
+            if (espacosa) Row(Modifier.wrapContentWidth().widthIn(max = 860.dp), Arrangement.spacedBy(10.dp)) { de(Modifier.weight(1f)); outras(Modifier.weight(1f)) }
+            else Column(Modifier.wrapContentWidth().widthIn(max = 480.dp), Arrangement.spacedBy(10.dp)) { de(Modifier); outras(Modifier) }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
@@ -132,10 +150,11 @@ private fun Inicio(m: Modelo) = BoxWithConstraints {
                 textAlign = if (recentes.isEmpty()) TextAlign.Center else TextAlign.Start,
             )
         }
-        items(recentes, { if (it is Projeto) it.origem else (it as FilmeGuardado).id }) { p ->
+        items(recentes, { when (it) { is Projeto -> it.origem; is FilmeGuardado -> it.id; else -> "som" + (it as MesaGuardada).id } }) { p ->
             val mod = Modifier.animateItem()
             if (p is Projeto) CartaoProjeto(p.nome, p.quando, m.capa(p), null, "Tirar da lista", { m.tirar(p) }, mod) { m.abrir(android.net.Uri.parse(p.origem), Ferramenta.Ajustar) }
             else if (p is FilmeGuardado) CartaoProjeto(p.nome, p.quando, m.capaFilme(p.id), p.duracao, "Apagar projeto", { m.tirarFilme(p.id) }, mod) { m.abrirVideo(p.id) }
+            else if (p is MesaGuardada) CartaoProjeto(p.nome, p.quando, null, p.duracao * SEGUNDO / TAXA, "Apagar projeto", { m.tirarMesa(p.id) }, mod, p) { m.abrirAudio(p.id) }
         }
     }
 }
@@ -152,13 +171,19 @@ private fun RowScope.Acao(icone: String, nome: String, toque: () -> Unit) {
 }
 
 @Composable
-private fun CartaoProjeto(nome: String, quando: Long, arquivo: File, duracao: Long?, tirar: String, aoTirar: () -> Unit, mod: Modifier, abrir: () -> Unit) {
+private fun CartaoProjeto(nome: String, quando: Long, arquivo: File?, duracao: Long?, tirar: String, aoTirar: () -> Unit, mod: Modifier, som: MesaGuardada? = null, abrir: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val capa by produceState<ImageBitmap?>(null, arquivo, quando) {
-        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(arquivo.path)?.asImageBitmap() }
+        value = withContext(Dispatchers.IO) { arquivo?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }
     }
     Column(mod.clip(RoundedCornerShape(22.dp)).combinedClickable(onLongClickLabel = "Opções", onLongClick = { menu = true }) { abrir() }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            if (som != null) {
+                val cor = CORES_FAIXA[Math.floorMod(som.id.hashCode(), CORES_FAIXA.size)]
+                Canvas(Modifier.fillMaxSize().background(cor.fundo).padding(14.dp, 26.dp)) {
+                    if (som.capa.isNotEmpty()) desenharOnda(cor.onda, 0f, size.width) { x -> som.capa[(x / size.width * som.capa.size).toInt().coerceIn(som.capa.indices)].let { it.first / 255f to it.second / 255f } }
+                }
+            }
             capa?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             if (duracao != null) Text(
                 (duracao / SEGUNDO).let { "%d:%02d".format(it / 60, it % 60) },

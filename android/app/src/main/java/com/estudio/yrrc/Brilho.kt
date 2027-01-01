@@ -59,11 +59,13 @@ private fun Color.vizinha(): Color {
     return Color.hsv((hsv[0] + 38f) % 360f, hsv[1] * 0.8f, hsv[2])
 }
 
-/** O fundo dos editores: duas manchas de luz com a cor da imagem, que se mexem devagar no pé da tela, como no player do Música. Sem [img], fica a última cor. */
+/** O fundo dos editores: duas manchas de luz com a cor da imagem, que se mexem devagar no pé da tela, como no player do Música. Sem [img], fica a última cor; com [cores], valem elas. */
 @Composable
-fun Brilho(img: ImageBitmap?) {
+fun Brilho(img: ImageBitmap?, cores: Pair<Color, Color>? = null) {
     val alvo by produceState(SemCor, img) { if (img != null) withContext(Dispatchers.Default) { runCatching { corDe(img) } }.getOrNull()?.let { value = it } }
     val cor by animateColorAsState(alvo, tween(600), label = "brilho")
+    val uma by animateColorAsState(cores?.first ?: cor, tween(600), label = "brilho")
+    val outra by animateColorAsState(cores?.second ?: cor.vizinha(), tween(600), label = "brilho")
     val t = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         // parado quando a pessoa desliga as animações do aparelho
@@ -81,7 +83,7 @@ fun Brilho(img: ImageBitmap?) {
             val raio = base * r
             drawCircle(Brush.radialGradient(0f to c.copy(alpha = 0.34f), 0.55f to c.copy(alpha = 0.153f), 1f to c.copy(alpha = 0f), center = centro, radius = raio), raio, centro)
         }
-        mancha(cor, 0.72f + 0.1f * cos(a), 0.92f + 0.02f * sin(a), 0.72f + 0.05f * sin(a))
-        mancha(cor.vizinha(), 0.26f + 0.08f * sin(a), 0.95f + 0.02f * cos(a), 0.64f + 0.05f * cos(a))
+        mancha(uma, 0.72f + 0.1f * cos(a), 0.92f + 0.02f * sin(a), 0.72f + 0.05f * sin(a))
+        mancha(outra, 0.26f + 0.08f * sin(a), 0.95f + 0.02f * cos(a), 0.64f + 0.05f * cos(a))
     }
 }

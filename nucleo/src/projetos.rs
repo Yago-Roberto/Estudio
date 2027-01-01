@@ -119,6 +119,37 @@ impl Filmes {
         v
     }
 
+    /// Onde ficam os sons que voltaram do editor de áudio.
+    pub fn sons(&self) -> PathBuf {
+        self.pasta.join("sons")
+    }
+
+    /// Um arquivo novo para o som que volta do projeto de áudio `mesa`.
+    pub fn som_novo(&self, mesa: &str) -> Resultado<PathBuf> {
+        self.arquivo(mesa, "")?;
+        std::fs::create_dir_all(self.sons()).map_err(|e| format!("Não deu para guardar o som: {e}"))?;
+        Ok(self.sons().join(format!("{mesa}-{}.wav", self.novo_id())))
+    }
+
+    /// De que projeto de áudio veio esse arquivo, se veio de um.
+    pub fn mesa_do_som(origem: &str) -> Option<&str> {
+        let nome = origem.rsplit(['/', '\\']).next()?.strip_suffix(".wav")?;
+        let (mesa, vez) = nome.split_once('-')?;
+        let certo = |s: &str| s.len() >= 8 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        (origem.contains("sons") && certo(mesa) && certo(vez)).then_some(mesa)
+    }
+
+    /// Apaga os sons que nenhum projeto usa. Só com todos os projetos fechados: o desfazer de um aberto pode precisar deles.
+    pub fn limpar_sons(&self) {
+        let Ok(d) = std::fs::read_dir(self.sons()) else { return };
+        let usados: String = std::fs::read_dir(&self.pasta).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+        for c in d.flatten().map(|e| e.path()) {
+            if c.file_name().and_then(|n| n.to_str()).is_some_and(|n| !usados.contains(n)) {
+                let _ = std::fs::remove_file(c);
+            }
+        }
+    }
+
     pub fn capa(&self, id: &str) -> Resultado<PathBuf> {
         self.arquivo(id, "jpg")
     }

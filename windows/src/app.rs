@@ -1,4 +1,5 @@
-//! O app: início com os projetos recentes, o editor de foto e o de vídeo.
+//! O app: início com os projetos recentes e os editores de foto, de vídeo e de áudio.
+use crate::audio::EditorAudio;
 use crate::editor::{Editor, Ferramenta, Saida};
 use crate::tocador::{SONS, VIDEOS, extensao};
 use crate::trabalho::{Aviso, Oficina, imagem_de_arquivo};
@@ -6,6 +7,7 @@ use crate::video::EditorVideo;
 use crate::visual::*;
 use eframe::egui::{self, *};
 use nucleo::{FilmeGuardado, Filmes, Projeto, Projetos, Sessao};
+use som::Mesas;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -19,12 +21,14 @@ enum Lugar {
     Inicio,
     Foto,
     Video,
+    Audio,
 }
 
 /// Um cartão da lista de recentes.
 enum Recente {
     Foto(Projeto),
     Video(FilmeGuardado),
+    Audio(som::Ficha),
 }
 
 impl Recente {
@@ -32,12 +36,14 @@ impl Recente {
         match self {
             Recente::Foto(p) => &p.nome,
             Recente::Video(f) => &f.nome,
+            Recente::Audio(f) => &f.nome,
         }
     }
     fn quando(&self) -> u64 {
         match self {
             Recente::Foto(p) => p.quando,
             Recente::Video(f) => f.quando,
+            Recente::Audio(f) => f.quando,
         }
     }
 }
@@ -46,10 +52,12 @@ pub struct App {
     oficina: Oficina,
     projetos: Projetos,
     filmes: Filmes,
+    mesas: Mesas,
     lista: Vec<Recente>,
     capas: HashMap<String, (u64, TextureHandle)>,
     editor: Option<Editor>,
     video: Option<EditorVideo>,
+    audio: Option<EditorAudio>,
     lugar: Lugar,
     abrindo: Option<Ferramenta>,
     escolhendo: Option<Ferramenta>,
@@ -69,9 +77,11 @@ impl App {
             lista: Vec::new(),
             projetos,
             filmes: Filmes::em(pasta().join("filmes")),
+            mesas: Mesas::em(pasta().join("mesas")),
             capas: HashMap::new(),
             editor: None,
             video: None,
+            audio: None,
             lugar: Lugar::Inicio,
             abrindo: None,
             escolhendo: None,
@@ -81,11 +91,16 @@ impl App {
             brilho: crate::brilho::SEM_COR,
             tema: None,
         };
+        // nada está aberto ainda: os sons de projetos apagados podem sair
+        app.filmes.limpar_sons();
         app.recentes();
         if let Some(f) = foto {
             if extensao(&f, VIDEOS) {
                 app.abrir_video(ctx, None);
                 app.video.iter_mut().for_each(|v| v.acrescentar(vec![f.clone()]));
+            } else if extensao(&f, SONS) {
+                app.abrir_audio(ctx, None);
+                app.audio.iter_mut().for_each(|a| a.acrescentar(vec![f.clone()], None));
             } else {
                 app.abrir(f, Ferramenta::Ajustes);
             }
@@ -94,7 +109,7 @@ impl App {
     }
 
     fn recentes(&mut self) {
-        self.lista = self.projetos.lista().into_iter().map(Recente::Foto).chain(self.filmes.lista().into_iter().map(Recente::Video)).collect();
+        self.lista = self.projetos.lista().into_iter().map(Recente::Foto).chain(self.filmes.lista().into_iter().map(Recente::Video)).chain(self.mesas.lista().into_iter().map(Recente::Audio)).collect();
         self.lista.sort_by_key(|r| std::cmp::Reverse(r.quando()));
     }
 
@@ -114,8 +129,54 @@ impl App {
         self.lugar = Lugar::Video;
     }
 
+    fn abrir_audio(&mut self, ctx: &Context, id: Option<&str>) {
+        self.guardar();
+        if id.is_none() || self.audio.as_ref().map(|v| v.id.as_str()) != id {
+            // fecha o anterior antes: ele espera a gravação terminar
+            self.audio = None;
+            let (id, nome) = match id {
+                Some(i) => (i.to_owned(), self.mesas.nome(i)),
+                None => (self.mesas.novo_id(), Ok("Áudio sem nome".into())),
+            };
+            match nome.and_then(|n| EditorAudio::novo(ctx, &pasta().join("mesas"), id, n, None)) {
+                Ok(a) => self.audio = Some(a),
+                Err(e) => return self.avisar(ctx, e),
+            }
+        }
+        if let Some(a) = &mut self.audio {
+            a.do_video = None;
+        }
+        self.lugar = Lugar::Audio;
+    }
+
+    /// Abre um som do vídeo no editor de áudio. Na segunda vez volta ao mesmo projeto.
+    fn levar_ao_audio(&mut self, ctx: &Context, s: nucleo::filme::Som) {
+        self.guardar();
+        if let Some(v) = &mut self.video {
+            v.pausar();
+        }
+        self.audio = None;
+        let antes = Filmes::mesa_do_som(&s.origem).and_then(|m| Some((m.to_owned(), self.mesas.nome(m).ok()?)));
+        let novo = antes.is_none();
+        let (id, nome) = antes.unwrap_or_else(|| (self.mesas.novo_id(), s.nome.clone()));
+        match EditorAudio::novo(ctx, &pasta().join("mesas"), id, nome, Some(s.id)) {
+            Ok(mut a) => {
+                if novo {
+                    let q = |us: i64| (us as i128 * som::TAXA as i128 / nucleo::filme::SEGUNDO as i128) as i64;
+                    a.acrescentar(vec![PathBuf::from(&s.origem)], Some((q(s.entrada), q(s.saida))));
+                }
+                self.audio = Some(a);
+                self.lugar = Lugar::Audio;
+            }
+            Err(e) => self.avisar(ctx, e),
+        }
+    }
+
     fn sair(&mut self) {
         self.guardar();
+        if let Some(a) = &mut self.audio {
+            a.pausar();
+        }
         if let Some(v) = &mut self.video {
             v.pausar();
         }
@@ -141,6 +202,9 @@ impl App {
         }
         if let Some(v) = &mut self.video {
             v.guardar();
+        }
+        if let Some(a) = &mut self.audio {
+            a.guardar();
         }
     }
 
@@ -209,7 +273,15 @@ impl App {
 
     fn teclas(&mut self, ctx: &Context) {
         let soltos: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()).collect());
+        let so_som = !soltos.is_empty() && soltos.iter().all(|a| extensao(a, SONS));
         if soltos.is_empty() {
+        } else if self.lugar == Lugar::Audio || (so_som && self.lugar != Lugar::Video) {
+            if self.lugar != Lugar::Audio {
+                self.abrir_audio(ctx, None);
+            }
+            if let Some(a) = &mut self.audio {
+                a.acrescentar(soltos, None);
+            }
         } else if self.lugar == Lugar::Video || soltos.iter().any(|a| extensao(a, VIDEOS) || extensao(a, SONS)) {
             if self.lugar != Lugar::Video {
                 self.abrir_video(ctx, None);
@@ -220,7 +292,7 @@ impl App {
         } else {
             self.abrir(soltos[0].clone(), Ferramenta::Ajustes);
         }
-        if self.lugar != Lugar::Video && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+        if !matches!(self.lugar, Lugar::Video | Lugar::Audio) && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.escolher(Ferramenta::Ajustes);
         }
     }
@@ -236,8 +308,13 @@ impl App {
         }
         let dica = if self.video.is_some() { "Vídeo" } else { "Comece um vídeo no início" };
         if redondo(ui, t, "video", dica, 44.0, self.lugar == Lugar::Video, self.video.is_some()).clicked() {
-            self.guardar();
+            self.sair();
             self.lugar = Lugar::Video;
+        }
+        let dica = if self.audio.is_some() { "Áudio" } else { "Comece um áudio no início" };
+        if redondo(ui, t, "onda", dica, 44.0, self.lugar == Lugar::Audio, self.audio.is_some()).clicked() {
+            self.sair();
+            self.lugar = Lugar::Audio;
         }
     }
 
@@ -255,13 +332,17 @@ impl App {
         });
         ui.add_space(6.0);
         let w = (ui.available_width() - 20.0) / 3.0;
+        let cartoes = [
+            ("foto", "Editar foto", "RAW, JPEG, PNG e HEIC"),
+            ("video", "Editar vídeo", "Vídeos, fotos, sons e textos"),
+            ("onda", "Editar áudio", "Faixas, cortes e efeitos"),
+            ("apagar", "Apagar objeto", "Pessoas, fios e manchas"),
+            ("pasta", "Abrir RAW", "DNG, CR3, ARW, NEF e outros"),
+            ("micro", "Gravar", "Voz e instrumentos pelo microfone"),
+        ];
+        for linha in [0, 3] {
         ui.horizontal(|ui| {
-            let cartoes = [
-                ("foto", "Editar foto", "RAW, JPEG, PNG e HEIC", Some(Ferramenta::Ajustes)),
-                ("video", "Editar vídeo", "Vídeos, fotos, sons e textos", None),
-                ("apagar", "Apagar objeto", "Pessoas, fios e manchas", Some(Ferramenta::Apagar)),
-            ];
-            for (ic, nome, sub, f) in cartoes {
+            for (i, (ic, nome, sub)) in cartoes.into_iter().enumerate().skip(linha).take(3) {
                 let (r, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
                 ui.painter().rect_filled(r, 26.0, t.cartao);
                 if resp.hovered() {
@@ -272,13 +353,22 @@ impl App {
                 ui.painter().text(r.left_center() + vec2(68.0, 11.0), Align2::LEFT_CENTER, sub, normal(13.0), t.sub);
                 resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, nome));
                 if resp.clicked() {
-                    match f {
-                        Some(f) => self.escolher(f),
-                        None => self.abrir_video(&ui.ctx().clone(), None),
+                    let ctx = ui.ctx().clone();
+                    match i {
+                        0 => self.escolher(Ferramenta::Ajustes),
+                        1 => self.abrir_video(&ctx, None),
+                        2 => self.abrir_audio(&ctx, None),
+                        3 => self.escolher(Ferramenta::Apagar),
+                        4 => self.escolher(Ferramenta::Ajustes),
+                        _ => {
+                            self.abrir_audio(&ctx, None);
+                            self.audio.iter_mut().for_each(|a| a.gravar());
+                        }
                     }
                 }
             }
         });
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(10.0);
@@ -288,7 +378,7 @@ impl App {
         let lista = std::mem::take(&mut self.lista);
         let visiveis: Vec<&Recente> = lista.iter().filter(|p| p.nome().to_lowercase().contains(&busca)).collect();
         if visiveis.is_empty() {
-            let texto = if lista.is_empty() { "Suas edições aparecem aqui.\nAbra uma foto ou um vídeo, ou arraste para esta janela." } else { "Nenhum projeto com esse nome." };
+            let texto = if lista.is_empty() { "Suas edições aparecem aqui.\nAbra uma foto, um vídeo ou um som, ou arraste para esta janela." } else { "Nenhum projeto com esse nome." };
             let r = ui.available_rect_before_wrap();
             let g = ui.painter().layout(texto.into(), normal(14.0), t.sub, 420.0);
             ui.painter().galley(r.center() - g.size() / 2.0, g, t.sub);
@@ -323,6 +413,7 @@ impl App {
         let (chave, arquivo) = match p {
             Recente::Foto(p) => (p.origem.clone(), Some(self.projetos.miniatura(&p.origem))),
             Recente::Video(f) => (f.id.clone(), self.filmes.capa(&f.id).ok()),
+            Recente::Audio(f) => (f.id.clone(), None),
         };
         if self.capas.get(&chave).is_none_or(|c| c.0 != p.quando())
             && let Some(img) = arquivo.and_then(|a| imagem_de_arquivo(&a))
@@ -335,8 +426,15 @@ impl App {
             let s = tex.size_vec2();
             Image::from_texture(tex).uv(preencher(quadro.size(), s.x, s.y)).corner_radius(22).paint_at(ui, quadro);
         }
-        if let Recente::Video(f) = p {
-            let s = f.duracao / nucleo::filme::SEGUNDO;
+        if let Recente::Audio(f) = p {
+            crate::audio::capa(ui, quadro, &f.capa);
+        }
+        let segundos = match p {
+            Recente::Foto(_) => None,
+            Recente::Video(f) => Some(f.duracao / nucleo::filme::SEGUNDO),
+            Recente::Audio(f) => Some(f.duracao / som::TAXA as i64),
+        };
+        if let Some(s) = segundos {
             let g = ui.painter().layout_no_wrap(format!("{}:{:02}", s / 60, s % 60), normal(12.0), Color32::WHITE);
             let r = Rect::from_min_size(quadro.right_bottom() - g.size() - vec2(26.0, 16.0), g.size() + vec2(16.0, 6.0));
             ui.painter().rect_filled(r, 10.0, Color32::from_black_alpha(170));
@@ -357,6 +455,7 @@ impl App {
             match p {
                 Recente::Foto(p) => self.abrir(PathBuf::from(&p.origem), Ferramenta::Ajustes),
                 Recente::Video(f) => self.abrir_video(&ui.ctx().clone(), Some(&f.id)),
+                Recente::Audio(f) => self.abrir_audio(&ui.ctx().clone(), Some(&f.id)),
             }
         }
         Popup::context_menu(&resp).frame(egui::Frame::NONE).show(|ui| crate::vidro::vidro(ui, t, 22.0, Margin::same(8), |ui| match p {
@@ -375,6 +474,18 @@ impl App {
                         self.video = None;
                     }
                     if let Err(e) = self.filmes.tirar(&f.id) {
+                        self.avisar(&ui.ctx().clone(), e);
+                    }
+                    self.recentes();
+                    ui.close();
+                }
+            }
+            Recente::Audio(f) => {
+                if crate::vidro::item(ui, t, "Apagar projeto").on_hover_text("As faixas e o que foi gravado aqui são apagados. Os arquivos que você abriu continuam onde estão.").clicked() {
+                    if self.audio.as_ref().is_some_and(|a| a.id == f.id) {
+                        self.audio = None;
+                    }
+                    if let Err(e) = self.mesas.tirar(&f.id) {
                         self.avisar(&ui.ctx().clone(), e);
                     }
                     self.recentes();
@@ -412,9 +523,10 @@ impl eframe::App for App {
         }
         let tudo = ui.max_rect();
         ui.painter().rect_filled(tudo, 0.0, t.fundo);
-        let alvo = match (self.lugar, &self.editor, &self.video) {
-            (Lugar::Foto, Some(e), _) => Some(e.cor),
-            (Lugar::Video, _, Some(v)) => Some(v.cor),
+        let alvo = match (self.lugar, &self.editor, &self.video, &self.audio) {
+            (Lugar::Foto, Some(e), ..) => Some(e.cor),
+            (Lugar::Video, _, Some(v), _) => Some(v.cor),
+            (Lugar::Audio, .., Some(a)) => Some(a.cor),
             _ => None,
         };
         if let Some(alvo) = alvo {
@@ -428,9 +540,10 @@ impl eframe::App for App {
         let corpo = Rect::from_min_max(pos2(tudo.left() + 60.0, tudo.top() + if self.lugar == Lugar::Inicio { 0.0 } else { 8.0 }), tudo.max - vec2(12.0, 12.0));
         ui.scope_builder(UiBuilder::new().max_rect(corpo), |ui| {
             let claro = crate::brilho::por_cima(&t);
-            let saida = match (self.lugar, &mut self.editor, &mut self.video) {
-                (Lugar::Foto, Some(e), _) => e.tela(ui, &claro, &self.oficina),
-                (Lugar::Video, _, Some(v)) => v.tela(ui, &claro),
+            let saida = match (self.lugar, &mut self.editor, &mut self.video, &mut self.audio) {
+                (Lugar::Foto, Some(e), ..) => e.tela(ui, &claro, &self.oficina),
+                (Lugar::Video, _, Some(v), _) => v.tela(ui, &claro),
+                (Lugar::Audio, .., Some(a)) => a.tela(ui, &claro),
                 _ => {
                     self.lugar = Lugar::Inicio;
                     self.inicio(ui, &t);
@@ -438,7 +551,12 @@ impl eframe::App for App {
                 }
             };
             if saida == Saida::Inicio {
+                // de um som do vídeo, volta-se ao vídeo
+                let volta = self.lugar == Lugar::Audio && self.video.is_some() && self.audio.as_ref().is_some_and(|a| a.do_video.is_some());
                 self.sair();
+                if volta {
+                    self.lugar = Lugar::Video;
+                }
             }
         });
         if let Some(e) = &mut self.editor {
@@ -456,11 +574,30 @@ impl eframe::App for App {
         if let Some(v) = &mut self.video {
             let (recado, gravou) = (v.recados.pop(), std::mem::take(&mut v.gravou));
             v.recados.clear();
+            let no_audio = v.no_audio.take();
             if gravou {
                 self.recentes();
             }
             if let Some(r) = recado {
                 self.avisar(&ctx, r);
+            }
+            if let Some(s) = no_audio {
+                self.levar_ao_audio(&ctx, s);
+            }
+        }
+        if let Some(a) = &mut self.audio {
+            let (recado, gravou, pronto, id) = (a.recados.pop(), std::mem::take(&mut a.gravou), a.entregue.take(), a.do_video);
+            a.recados.clear();
+            if gravou {
+                self.recentes();
+            }
+            if let Some(r) = recado {
+                self.avisar(&ctx, r);
+            }
+            if let (Some((caminho, total)), Some(id), Some(v)) = (pronto, id, &mut self.video) {
+                v.trocar_som(id, caminho.to_string_lossy().into_owned(), (total as i128 * nucleo::filme::SEGUNDO as i128 / som::TAXA as i128) as i64);
+                self.sair();
+                self.lugar = Lugar::Video;
             }
         }
         let abrindo = self.abrindo.map(|_| "Abrindo a foto…".to_owned());
@@ -481,6 +618,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.guardar();
         self.video = None;
+        self.audio = None;
         self.oficina.terminar();
     }
 }

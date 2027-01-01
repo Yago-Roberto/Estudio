@@ -3,7 +3,7 @@ use crate::editor::Saida;
 use crate::tocador::{AvisoVideo, SONS, Tocador, chave, extensao, passo_miniatura};
 use crate::visual::*;
 use eframe::egui::{self, *};
-use nucleo::filme::{Acao, Clipe, Filme, Montagem, Ponta, QUADROS, SEGUNDO, Texto, Tipo};
+use nucleo::filme::{Acao, Clipe, Filme, Montagem, Ponta, QUADROS, SEGUNDO, Som, Texto, Tipo};
 use nucleo::{CONTROLES, Grupo, LOOKS};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -58,6 +58,8 @@ pub struct EditorVideo {
     menor: u32,
     pub recados: Vec<String>,
     pub gravou: bool,
+    /// O som que a pessoa quer abrir no editor de áudio.
+    pub no_audio: Option<Som>,
 }
 
 fn tempo(us: i64) -> String {
@@ -75,7 +77,7 @@ impl EditorVideo {
             tocador: Tocador::novo(ctx, pasta),
             tela: None, cor: crate::brilho::SEM_COR, mostrado: None, mudou_em: 0.0, px: 60.0, rolagem: 0.0, ajustar: true, arrasto: None,
             miniaturas: HashMap::new(), pedidas: HashSet::new(), ondas: HashMap::new(), esperando: 0, escolhendo: false, abertos: [true, true, false],
-            exportar: false, menor: 1080, recados: Vec::new(), gravou: false,
+            exportar: false, menor: 1080, recados: Vec::new(), gravou: false, no_audio: None,
         }
     }
 
@@ -102,6 +104,13 @@ impl EditorVideo {
 
     pub fn pausar(&mut self) {
         self.tocador.tocar(false);
+    }
+
+    /// O som editado volta no lugar do que estava.
+    pub fn trocar_som(&mut self, id: u64, origem: String, total: i64) {
+        self.fazer(Acao::TrocarSom { id, origem, total });
+        self.escolhido = Some(id);
+        self.guardar();
     }
 
     fn fazer(&mut self, a: Acao) {
@@ -745,6 +754,10 @@ impl EditorVideo {
                 let teto = (s.duracao() / (SEGUNDO / 10)).clamp(10, 100) as f64;
                 self.decimos(ui, t, "Subir no começo", s.sobe, teto, |v| Acao::Suavizar { id, sobe: v, desce: s.desce });
                 self.decimos(ui, t, "Descer no fim", s.desce, teto, |v| Acao::Suavizar { id, sobe: s.sobe, desce: v });
+                let w = ui.available_width();
+                if opcao(ui, t, "onda", "Editar no áudio", vec2(w, 42.0), false).on_hover_text("Cortar, limpar o ruído e pôr efeitos; depois ele volta para cá").clicked() {
+                    self.no_audio = Some(s.clone());
+                }
             });
         } else if let Some(x) = f.textos.iter().find(|x| x.id == id).cloned() {
             cartao(ui, t, |ui| {

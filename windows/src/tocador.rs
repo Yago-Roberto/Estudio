@@ -242,7 +242,7 @@ impl Tocador {
     }
 
     pub fn escolher_destino(&self, sugestao: PathBuf) {
-        self.fora(move || AvisoVideo::Destino(janela_salvar(sugestao)));
+        self.fora(move || AvisoVideo::Destino(janela_salvar(sugestao, "Salvar vídeo", "mp4")));
     }
 
     pub fn guardar(&self, id: &str, nome: &str, filme: &Filme) {
@@ -389,11 +389,11 @@ fn som(c: &Comum) {
 }
 
 #[cfg(windows)]
-struct Saida(#[allow(dead_code)] cpal::Stream);
+pub(crate) struct Saida(#[allow(dead_code)] cpal::Stream);
 
 #[cfg(windows)]
 impl Saida {
-    fn abrir(fila: &Arc<Mutex<VecDeque<f32>>>) -> Option<Saida> {
+    pub(crate) fn abrir(fila: &Arc<Mutex<VecDeque<f32>>>) -> Option<Saida> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let placa = cpal::default_host().default_output_device()?;
         let cfg: cpal::StreamConfig = placa.default_output_config().ok()?.into();
@@ -425,11 +425,11 @@ impl Saida {
 
 // Fora do Windows o app só roda para teste, sem som.
 #[cfg(not(windows))]
-struct Saida;
+pub(crate) struct Saida;
 
 #[cfg(not(windows))]
 impl Saida {
-    fn abrir(_: &Arc<Mutex<VecDeque<f32>>>) -> Option<Saida> {
+    pub(crate) fn abrir(_: &Arc<Mutex<VecDeque<f32>>>) -> Option<Saida> {
         None
     }
 }
@@ -444,19 +444,19 @@ pub fn extensao(p: &std::path::Path, lista: &[&str]) -> bool {
 }
 
 #[cfg(windows)]
-fn janela_abrir(som: bool) -> Vec<PathBuf> {
+pub(crate) fn janela_abrir(som: bool) -> Vec<PathBuf> {
     let d = rfd::FileDialog::new();
     if som {
         let todos: Vec<&str> = SONS.iter().chain(VIDEOS).copied().collect();
-        return d.set_title("Escolher som").add_filter("Sons", &todos).pick_file().into_iter().collect();
+        return d.set_title("Escolher som").add_filter("Sons", &todos).pick_files().unwrap_or_default();
     }
     let todos: Vec<&str> = VIDEOS.iter().chain(FOTOS).copied().collect();
     d.set_title("Escolher vídeos e fotos").add_filter("Vídeos e fotos", &todos).pick_files().unwrap_or_default()
 }
 
 #[cfg(windows)]
-fn janela_salvar(sugestao: PathBuf) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new().set_title("Salvar vídeo").add_filter("MP4", &["mp4"]);
+pub(crate) fn janela_salvar(sugestao: PathBuf, titulo: &str, extensao: &str) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new().set_title(titulo).add_filter(extensao.to_uppercase(), &[extensao]);
     if let Some(p) = sugestao.parent() {
         d = d.set_directory(p);
     }
@@ -467,12 +467,12 @@ fn janela_salvar(sugestao: PathBuf) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn janela_abrir(som: bool) -> Vec<PathBuf> {
+pub(crate) fn janela_abrir(som: bool) -> Vec<PathBuf> {
     std::env::var_os(if som { "ESTUDIO_SOM" } else { "ESTUDIO_VIDEOS" }).map(|v| std::env::split_paths(&v).collect()).unwrap_or_default()
 }
 
 #[cfg(not(windows))]
-fn janela_salvar(sugestao: PathBuf) -> Option<PathBuf> {
+pub(crate) fn janela_salvar(sugestao: PathBuf, _: &str, _: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("ESTUDIO_SALVAR")?).join(sugestao.file_name()?))
 }
 

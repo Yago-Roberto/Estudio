@@ -242,3 +242,18 @@ pub fn preencher(quadro: Vec2, w: f32, h: f32) -> Rect {
     let k = (quadro.x / w).max(quadro.y / h);
     Rect::from_center_size(pos2(0.5, 0.5), vec2(quadro.x / (w * k), quadro.y / (h * k)))
 }
+
+/// O amarelo do que está escolhido nas linhas do tempo.
+pub const AMARELO: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x3B);
+
+/// A chave de ligar da One UI. Devolve se foi clicada.
+pub fn chave(ui: &Ui, t: &Tema, r: Rect, nome: &str, sim: bool) -> bool {
+    let resp = ui.interact(r, ui.scope_id().with(("chave", nome, r.top() as i32)), Sense::click());
+    let k = ui.ctx().animate_bool(resp.id, sim);
+    ui.painter().rect_filled(r, r.height() / 2.0, t.trilha.lerp_to_gamma(t.destaque, k));
+    let x = r.left() + 13.0 + (r.width() - 26.0) * k;
+    ui.painter().circle_filled(pos2(x, r.center().y), 10.0, cinza(0xA3).lerp_to_gamma(t.sobre, k));
+    foco(ui, &resp, r.height() / 2.0, t);
+    resp.widget_info(|| WidgetInfo::selected(accesskit::Role::Switch, true, sim, nome));
+    resp.clicked()
+}

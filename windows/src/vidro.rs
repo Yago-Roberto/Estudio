@@ -153,3 +153,25 @@ pub fn item(ui: &mut Ui, t: &Tema, texto: &str) -> Response {
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, texto));
     resp
 }
+
+/// Linha de menu com ícone e atalho.
+pub fn item_icone(ui: &mut Ui, t: &Tema, icone: &'static str, texto: &str, atalho: &str, ligado: bool) -> Response {
+    let cor = if ligado { t.texto } else { t.sub.gamma_multiply(0.6) };
+    let g = ui.painter().layout_no_wrap(texto.into(), crate::visual::normal(14.0), cor);
+    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + if atalho.is_empty() { 74.0 } else { 130.0 }).max(if atalho.is_empty() { 200.0 } else { 256.0 }), 38.0), if ligado { Sense::click() } else { Sense::hover() });
+    if ligado && (resp.hovered() || resp.has_focus()) {
+        ui.painter().rect_filled(r, 14.0, t.toque);
+    }
+    crate::visual::icone(ui, icone, Rect::from_center_size(r.left_center() + vec2(22.0, 0.0), Vec2::splat(20.0)), 20.0, cor);
+    ui.painter().galley(pos2(r.left() + 44.0, r.center().y - g.size().y / 2.0), g, cor);
+    ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, atalho, crate::visual::normal(12.0), t.sub);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, ligado, texto));
+    resp
+}
+
+/// O fio pontilhado que separa partes de um menu.
+pub fn pontilhado(ui: &mut Ui, t: &Tema) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().min(256.0), 4.0), Sense::hover());
+    let r = r.shrink2(vec2(12.0, 0.0));
+    ui.painter().extend(Shape::dotted_line(&[r.left_center(), r.right_center()], t.sub.gamma_multiply(0.7), 4.0, 0.9));
+}

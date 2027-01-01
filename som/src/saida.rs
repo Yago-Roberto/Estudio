@@ -62,7 +62,7 @@ impl Exportar {
 }
 
 /// Até onde vai o som: com reverb ou eco, um pouco além do último pedaço.
-fn fim(m: &Mesa) -> i64 {
+pub(crate) fn fim(m: &Mesa) -> i64 {
     let d = m.duracao();
     let sobra = |e: &crate::efeitos::Efeito| match e.tipo {
         _ if !e.ligado => 0.0,

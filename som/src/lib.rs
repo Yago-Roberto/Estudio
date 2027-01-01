@@ -41,16 +41,21 @@ impl Aberta {
     /// Abre a pasta de um projeto, que pode ainda não existir.
     pub fn abrir(pasta: &Path) -> Resultado<Aberta> {
         let acervo = Acervo::em(pasta)?;
-        let mesa = match std::fs::read(pasta.join("mesa.json")) {
-            Ok(b) => serde_json::from_slice::<Guardado>(&b).map_err(|e| format!("Não deu para abrir o projeto: {e}"))?.mesa,
-            Err(_) => Mesa::default(),
+        let mut guardado = match std::fs::read(pasta.join("mesa.json")) {
+            Ok(b) => Some(serde_json::from_slice::<Guardado>(&b).map_err(|e| format!("Não deu para abrir o projeto: {e}"))?),
+            Err(_) => None,
         };
-        let mut e = Edicao::nova(mesa);
+        let mut e = Edicao::nova(guardado.as_ref().map(|g| g.mesa.clone()).unwrap_or_default());
         acervo.limpar(e.mesa());
         let achadas = acervo::recuperar(&acervo);
         if !achadas.is_empty() {
             let novos = achadas.into_iter().map(|(fonte, total)| Novo { fonte, nome: "Gravação recuperada".into(), total }).collect();
             let _ = e.fazer(&Acao::Por { novos, faixa: None, inicio: 0 });
+            // o som recuperado já entra no projeto guardado: se o app cair de novo, ele continua lá
+            if let Some(g) = &mut guardado {
+                (g.mesa, g.duracao) = ((**e.mesa()).clone(), e.mesa().duracao());
+                g.gravar(pasta)?;
+            }
         }
         Ok(Aberta { acervo: acervo.into(), edicao: Mutex::new(e), progresso: Progresso::default() })
     }
@@ -113,18 +118,41 @@ impl Aberta {
         self.fazer(&Acao::Somar { alvo: alvo.clone(), valor })
     }
 
-    fn ouvir(&self, faixa: u64, de: i64, n: usize) -> Resultado<Vec<Quadro>> {
+    /// Como a faixa soa com os efeitos dela, menos `sem`: máximo e médio de cada coluna. Demora: fora da tela.
+    pub fn onda_pronta(&self, faixa: u64, de: i64, ate: i64, colunas: usize, sem: Option<u64>) -> Resultado<Vec<[f32; 2]>> {
+        let mut f = self.mesa().faixa(faixa).ok_or("Essa faixa não existe mais")?.clone();
+        (f.mudo, f.solo, f.ganho) = (false, false, 0.0);
+        let m = Mesa { faixas: vec![f], ..Default::default() };
+        let n = (ate - de).clamp(0, TAXA as i64 * 30) as usize;
+        let colunas = colunas.clamp(1, 4096);
+        let mut mis = Mistura::nova(self.acervo.clone(), de, false);
+        mis.sem = sem;
+        let mut b = vec![[0f32; 2]; n];
+        mis.bloco(&m, &mut b);
+        Ok((0..colunas)
+            .map(|i| {
+                let q = &b[i * n / colunas..((i + 1) * n / colunas).max(i * n / colunas)];
+                let soma: f32 = q.iter().flatten().map(|v| v * v).sum();
+                [q.iter().flatten().fold(0f32, |m, v| m.max(v.abs())).min(1.0), (soma / (q.len() * 2).max(1) as f32).sqrt().min(1.0)]
+            })
+            .collect())
+    }
+
+    /// `sem`: um efeito que não deve pesar, porque é ele que está sendo ajustado.
+    fn ouvir(&self, faixa: u64, de: i64, n: usize, sem: Option<u64>) -> Resultado<Vec<Quadro>> {
         let m = self.mesa();
         let f = m.faixa(faixa).ok_or("Essa faixa não existe mais")?;
         let mut b = vec![[0f32; 2]; n];
-        Mistura::nova(self.acervo.clone(), 0, false).so_faixa(f, de, &mut b);
+        let mut mis = Mistura::nova(self.acervo.clone(), 0, false);
+        mis.sem = sem;
+        mis.so_faixa(f, de, &mut b);
         Ok(b)
     }
 
     /// Usa o trecho como exemplo do ruído a tirar.
     pub fn amostra(&self, alvo: &Alvo, efeito: u64, faixa: u64, de: i64, ate: i64) -> Resultado<Vec<u64>> {
         let n = (ate - de).clamp(0, TAXA as i64 * 20) as usize;
-        let amostra = limpador::medir(&self.ouvir(faixa, de, n)?);
+        let amostra = limpador::medir(&self.ouvir(faixa, de, n, Some(efeito))?);
         if amostra.is_empty() {
             return Err("Marque pelo menos um décimo de segundo só com o ruído".into());
         }
@@ -133,7 +161,7 @@ impl Aberta {
 
     /// A força das frequências da faixa em volta de `t`, em `n` colunas de 20 Hz a 20 kHz.
     pub fn espectro(&self, faixa: u64, t: i64, n: usize) -> Resultado<Vec<f32>> {
-        Ok(limpador::espectro(&self.ouvir(faixa, t - 6144, 12_288)?, n))
+        Ok(limpador::espectro(&self.ouvir(faixa, t - 6144, 12_288, None)?, n))
     }
 
     /// Grava num arquivo, ao lado, e troca no fim. Demora: fora da tela.
@@ -147,6 +175,12 @@ impl Aberta {
             let _ = std::fs::remove_file(&parcial);
         }
         r
+    }
+
+    /// O som pronto num WAV, para o vídeo. Devolve a duração, que com reverb ou eco passa do último pedaço.
+    pub fn entregar(&self, para: &Path) -> Resultado<i64> {
+        self.exportar(&Exportar { formato: FormatoSom::Wav, qualidade: 24, volume: None }, para)?;
+        Ok(saida::fim(&self.mesa()))
     }
 
     /// A onda do projeto inteiro, somando as faixas, para o mapa e para a capa.
@@ -183,6 +217,15 @@ struct Guardado {
     #[serde(default)]
     capa: Vec<[u8; 2]>,
     mesa: Mesa,
+}
+
+impl Guardado {
+    fn gravar(&self, pasta: &Path) -> Resultado<()> {
+        let b = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        // grava ao lado e troca no fim: se faltar luz no meio, o arquivo antigo continua inteiro
+        let novo = pasta.join("mesa.novo");
+        std::fs::write(&novo, b).and_then(|_| std::fs::rename(&novo, pasta.join("mesa.json"))).map_err(|e| format!("Não deu para guardar: {e}"))
+    }
 }
 
 /// Um projeto na lista do início.
@@ -242,10 +285,7 @@ impl Mesas {
         let mesa = (*a.mesa()).clone();
         let capa = a.mapa(120).iter().map(|c| c.map(|v| (v * 255.0) as u8)).collect();
         let g = Guardado { nome: nome.into(), quando, duracao: mesa.duracao(), capa, mesa };
-        let b = serde_json::to_vec(&g).map_err(|e| e.to_string())?;
-        // grava ao lado e troca no fim: se faltar luz no meio, o arquivo antigo continua inteiro
-        let novo = pasta.join("mesa.novo");
-        std::fs::write(&novo, b).and_then(|_| std::fs::rename(&novo, pasta.join("mesa.json"))).map_err(|e| format!("Não deu para guardar: {e}"))
+        g.gravar(&pasta)
     }
 
     /// Apaga o projeto e os sons dele. Os arquivos de onde eles vieram não são tocados.

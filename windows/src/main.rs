@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Estúdio para Windows.
 mod app;
+mod audio;
 mod brilho;
 mod editor;
+mod equalizador;
+mod estudio_de_som;
 mod pro;
 mod icones;
 mod tocador;

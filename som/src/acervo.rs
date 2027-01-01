@@ -466,6 +466,10 @@ impl Gravacao {
         self.arquivo.write_all(&em_bytes(&b)).map_err(faltou)
     }
 
+    pub fn taxa(&self) -> u32 {
+        self.taxa
+    }
+
     pub fn duracao(&self) -> i64 {
         (self.quadros as f64 * TAXA as f64 / self.taxa as f64).round() as i64
     }

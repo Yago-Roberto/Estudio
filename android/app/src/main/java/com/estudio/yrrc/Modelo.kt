@@ -223,7 +223,134 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
     var video by mutableStateOf<EdicaoVideo?>(null); private set
     private var filmeGuardado = ""
 
-    init { viewModelScope.launch { lista = withContext(Dispatchers.IO) { projetos.lista() }; filmes = withContext(Dispatchers.IO) { lerFilmes() } } }
+    private val pastaMesas = File(app.filesDir, "mesas").path
+    var mesas by mutableStateOf<List<MesaGuardada>>(emptyList()); private set
+    /** Pode estar por cima de um vídeo aberto, editando um som dele. */
+    var audio by mutableStateOf<EdicaoAudio?>(null); private set
+    private var versaoGuardada = 0L
+
+    init {
+        viewModelScope.launch {
+            lista = withContext(Dispatchers.IO) { projetos.lista() }
+            // nada está aberto ainda: é a hora de apagar sons que nenhum vídeo usa
+            filmes = withContext(Dispatchers.IO) { runCatching { Motor.filmesLimparSons(pastaFilmes) }; lerFilmes() }
+            mesas = withContext(Dispatchers.IO) { lerMesas() }
+        }
+    }
+
+    private fun lerMesas(): List<MesaGuardada> = JSONArray(Motor.mesas(pastaMesas)).lista { i ->
+        getJSONObject(i).run { MesaGuardada(getString("id"), getString("nome"), getLong("quando") * 1000, getLong("duracao"), getJSONArray("capa").lista { k -> getJSONArray(k).let { it.getInt(0) to it.getInt(1) } }) }
+    }
+
+    private suspend fun mostrarAudio(id: String, nome: String, doVideo: Long? = null): EdicaoAudio {
+        val n = withContext(Dispatchers.IO) { Motor.mesaAbrir(pastaMesas, id) }
+        return EdicaoAudio(app, n, pastaMesas, id, nome, doVideo, viewModelScope, { recado = it }) { depois() }.also {
+            // já nasce com algo a desfazer: uma gravação que o app não chegou a fechar foi recuperada
+            versaoGuardada = if (it.mesa.desfaz) -1 else it.versao
+            if (it.mesa.desfaz) { recado = "Recuperei uma gravação interrompida"; depois() }
+            audio = it
+        }
+    }
+
+    /** Começa um projeto de áudio com esses arquivos, ou vazio, para gravar. */
+    fun novoAudio(uris: List<Uri>, pronto: () -> Unit = {}) {
+        if (ocupado != null) return
+        ocupado = "Abrindo…"
+        viewModelScope.launch {
+            fechar()
+            runCatching {
+                val id = withContext(Dispatchers.IO) { Motor.mesasNovo(pastaMesas) }
+                val nome = uris.firstOrNull()?.let { nomeDe(app, it, "Som") } ?: ("Gravação " + java.text.SimpleDateFormat("dd-MM HH'h'mm", java.util.Locale.ROOT).format(java.util.Date()))
+                mostrarAudio(id, nome)
+            }.onSuccess { a ->
+                ocupado = null
+                pronto()
+                if (uris.isNotEmpty() && a.importar(uris) == 0 && audio === a) fechar()
+            }.onFailure { recado = it.message ?: "Não deu para abrir esse som" }
+            ocupado = null
+        }
+    }
+
+    fun abrirAudio(id: String) {
+        if (ocupado != null) return
+        ocupado = "Abrindo…"
+        viewModelScope.launch {
+            fechar()
+            runCatching { mostrarAudio(id, withContext(Dispatchers.IO) { Motor.mesasNome(pastaMesas, id) }) }.onFailure { recado = it.message ?: "Não deu para abrir o projeto" }
+            ocupado = null
+        }
+    }
+
+    /** Abre um som do vídeo no editor de áudio. Se ele já veio de lá, volta ao mesmo projeto. */
+    fun levarAoAudio(s: Som) {
+        val v = video ?: return
+        if (ocupado != null) return
+        ocupado = "Abrindo…"
+        v.parar()
+        viewModelScope.launch {
+            runCatching {
+                val antes = Motor.filmesMesaDoSom(s.origem).takeIf { x -> x.isNotEmpty() && mesas.any { it.id == x } }
+                if (antes != null) mostrarAudio(antes, withContext(Dispatchers.IO) { Motor.mesasNome(pastaMesas, antes) }, s.id)
+                else mostrarAudio(withContext(Dispatchers.IO) { Motor.mesasNovo(pastaMesas) }, s.nome, s.id).also { a ->
+                    ocupado = null
+                    if (a.importar(listOf(Uri.parse(s.origem))) == 0) voltar()
+                    else a.mesa.faixas.firstOrNull()?.let { f ->
+                        // no vídeo toca só uma parte do arquivo; o resto continua ali para puxar
+                        val p = f.pedacos.first().id
+                        a.fazer(acao("aparar", "id" to p, "ponta" to "fim", "em" to s.saida * TAXA / SEGUNDO))
+                        a.fazer(acao("aparar", "id" to p, "ponta" to "inicio", "em" to s.entrada * TAXA / SEGUNDO))
+                        a.fazer(acao("mover", "id" to p, "faixa" to f.id, "inicio" to 0))
+                        a.largar()
+                        a.caber()
+                    }
+                }
+            }.onFailure { recado = it.message ?: "Não deu para abrir esse som"; if (audio == null) v.voltar() }
+            ocupado = null
+        }
+    }
+
+    /** O som editado volta ao vídeo no lugar do que estava. */
+    fun devolverAoVideo() {
+        val a = audio ?: return
+        val v = video ?: return
+        a.entregar({ Motor.filmesSomNovo(pastaFilmes, a.id) }) { caminho, total ->
+            v.fazer(acao("trocar_som", "id" to a.doVideo, "origem" to Uri.fromFile(File(caminho)).toString(), "total" to total))
+            voltar()
+        }
+    }
+
+    private suspend fun guardarAudio() {
+        val a = audio ?: return
+        withContext(NonCancellable) {
+            gravacao.withLock {
+                if (a.versao == versaoGuardada && a.gravando == null) return@withLock
+                // um projeto que nunca teve som não entra na lista
+                if (a.mesa.faixas.isEmpty() && a.gravando == null && mesas.none { it.id == a.id }) return@withLock
+                val v = a.versao
+                runCatching {
+                    mesas = withContext(Dispatchers.IO) { a.guardar(); lerMesas() }
+                    versaoGuardada = v
+                }.onFailure { recado = "Não deu para guardar o projeto" }
+            }
+        }
+    }
+
+    private suspend fun fecharAudio() {
+        val a = audio ?: return
+        a.fecharEfeito(false)
+        guardarAudio()
+        audio = null
+        a.fechar()
+        // nada foi aberto nem gravado: a pasta vazia não fica
+        if (mesas.none { it.id == a.id }) withContext(Dispatchers.IO) { runCatching { Motor.mesasTirar(pastaMesas, a.id) } }
+    }
+
+    /** Mais arquivos no projeto de áudio aberto. */
+    fun maisSons(uris: List<Uri>) { val a = audio ?: return; viewModelScope.launch { a.importar(uris) } }
+
+    fun tirarMesa(id: String) {
+        viewModelScope.launch { mesas = withContext(Dispatchers.IO) { runCatching { Motor.mesasTirar(pastaMesas, id) }; lerMesas() } }
+    }
 
     private fun lerFilmes(): List<FilmeGuardado> = JSONArray(Motor.filmes(pastaFilmes)).let { a ->
         List(a.length()) { a.getJSONObject(it).run { FilmeGuardado(getString("id"), getString("nome"), getLong("quando") * 1000, getLong("duracao")) } }
@@ -291,7 +418,10 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
     fun capaFilme(id: String) = File(pastaFilmes, "$id.jpg")
 
     /** O app saiu da frente ou voltou: o tocador só existe com a tela à vista. */
-    fun aVista(sim: Boolean) { video?.let { if (it.progresso < 0) { if (sim) it.voltar() else it.parar() } } }
+    fun aVista(sim: Boolean) {
+        audio?.let { if (!sim) it.parar(); return }
+        video?.let { if (it.progresso < 0) { if (sim) it.voltar() else it.parar() } }
+    }
 
     fun abrir(uri: Uri, ferramenta: Ferramenta) {
         if (ocupado != null) return
@@ -338,6 +468,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
 
     suspend fun guardar() {
         guardarVideo()
+        guardarAudio()
         val e = edicao ?: return
         // sair da tela não pode cancelar a gravação no meio
         withContext(NonCancellable) {
@@ -359,6 +490,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
 
     private suspend fun fechar() {
         espera?.cancel()
+        fecharAudio()
         guardar()
         val e = edicao
         edicao = null
@@ -368,7 +500,12 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
         v?.fechar()
     }
 
-    fun voltar() { if (ocupado == null) viewModelScope.launch { fechar() } }
+    fun voltar() {
+        if (ocupado != null) return
+        val v = video
+        // do áudio aberto por cima de um vídeo, volta ao vídeo
+        viewModelScope.launch { if (audio != null && v != null) { fecharAudio(); v.voltar() } else fechar() }
+    }
 
     fun tirar(p: Projeto) {
         viewModelScope.launch {
@@ -427,7 +564,7 @@ class Modelo(private val app: Application) : AndroidViewModel(app) {
         return uri
     }
 
-    override fun onCleared() { edicao?.fechar(); video?.fechar() }
+    override fun onCleared() { edicao?.fechar(); audio?.fechar(); video?.fechar() }
 
     private companion object {
         /** O pico medido ao exportar fotos de 24 a 48 megapixels. */

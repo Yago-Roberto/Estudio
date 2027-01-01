@@ -15,8 +15,8 @@ android {
         applicationId = "com.estudio.yrrc"
         minSdk = 31
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         // o motor é compilado só para arm64: scripts/ponte-android.sh
         ndk { abiFilters += "arm64-v8a" }
     }

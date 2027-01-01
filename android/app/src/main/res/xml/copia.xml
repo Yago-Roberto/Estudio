@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<data-extraction-rules>
+    <!-- Os sons passam fácil do limite da cópia na nuvem, e aí ela não guardaria nada. De um aparelho para outro vai tudo. -->
+    <cloud-backup>
+        <exclude domain="file" path="mesas" />
+        <exclude domain="file" path="filmes/sons" />
+    </cloud-backup>
+</data-extraction-rules>

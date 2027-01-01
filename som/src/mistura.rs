@@ -63,8 +63,8 @@ impl Cadeia {
 }
 
 /// Mantém a fila enquanto as peças forem as mesmas; os valores mudam ao vivo.
-fn cadeia<'a>(m: &'a mut HashMap<u64, Cadeia>, id: u64, efeitos: &[Efeito]) -> Option<&'a mut Cadeia> {
-    let ligados: Vec<Efeito> = efeitos.iter().filter(|e| e.ligado).cloned().collect();
+fn cadeia<'a>(m: &'a mut HashMap<u64, Cadeia>, id: u64, efeitos: &[Efeito], sem: Option<u64>) -> Option<&'a mut Cadeia> {
+    let ligados: Vec<Efeito> = efeitos.iter().filter(|e| e.ligado && Some(e.id) != sem).cloned().collect();
     if ligados.is_empty() {
         m.remove(&id);
         return None;
@@ -94,14 +94,14 @@ fn envelope(p: &Pedaco, t: i64) -> f32 {
 }
 
 /// Os pedaços de uma faixa entre `t` e `t + saida.len()`, com os efeitos de cada um.
-fn faixa_crua(acervo: &Acervo, cadeias: &mut HashMap<u64, Cadeia>, f: &Faixa, t: i64, saida: &mut [Quadro]) {
+fn faixa_crua(acervo: &Acervo, cadeias: &mut HashMap<u64, Cadeia>, f: &Faixa, sem: Option<u64>, t: i64, saida: &mut [Quadro]) {
     saida.fill([0.0; 2]);
     let fim = t + saida.len() as i64;
     for p in f.pedacos.iter().filter(|p| p.fim() > t && p.inicio < fim) {
         let Ok(fonte) = acervo.fonte_de(p) else { continue };
         let (a, b) = (p.inicio.max(t), p.fim().min(fim));
         let mut som = vec![[0f32; 2]; (b - a) as usize];
-        match cadeia(cadeias, p.id, &p.efeitos) {
+        match cadeia(cadeias, p.id, &p.efeitos, sem) {
             Some(c) => c.tocar(a, &mut som, |de, b| ler_pedaco(&fonte, p, de, b)),
             None => ler_pedaco(&fonte, p, a, &mut som),
         }
@@ -126,6 +126,8 @@ pub struct Mistura {
     pub t: i64,
     /// Repete entre estes dois pontos.
     pub volta: Option<(i64, i64)>,
+    /// Um efeito que fica de fora, para ouvir como era antes dele.
+    pub sem: Option<u64>,
     /// O volume máximo de cada lado no último bloco.
     pub picos: [f32; 2],
 }
@@ -138,7 +140,7 @@ impl Mistura {
             l.reset();
             l
         });
-        Mistura { acervo, pedacos: HashMap::new(), faixas: HashMap::new(), volumes: HashMap::new(), limite, limite_em: None, t: t.max(0), volta: None, picos: [0.0; 2] }
+        Mistura { acervo, pedacos: HashMap::new(), faixas: HashMap::new(), volumes: HashMap::new(), limite, limite_em: None, t: t.max(0), volta: None, sem: None, picos: [0.0; 2] }
     }
 
     pub fn ir(&mut self, t: i64) {
@@ -156,10 +158,10 @@ impl Mistura {
                 continue;
             }
             let mut som = vec![[0f32; 2]; n];
-            let (acervo, pedacos) = (&self.acervo, &mut self.pedacos);
-            match cadeia(&mut self.faixas, f.id, &f.efeitos) {
-                Some(c) => c.tocar(t, &mut som, |de, b| faixa_crua(acervo, pedacos, f, de, b)),
-                None => faixa_crua(acervo, pedacos, f, t, &mut som),
+            let (acervo, pedacos, sem) = (&self.acervo, &mut self.pedacos, self.sem);
+            match cadeia(&mut self.faixas, f.id, &f.efeitos, sem) {
+                Some(c) => c.tocar(t, &mut som, |de, b| faixa_crua(acervo, pedacos, f, sem, de, b)),
+                None => faixa_crua(acervo, pedacos, f, sem, t, &mut som),
             }
             for (i, (s, q)) in saida.iter_mut().zip(&som).enumerate() {
                 let k = antes + (alvo - antes) * (i + 1) as f32 / n as f32;
@@ -226,6 +228,6 @@ impl Mistura {
 
     /// Só os pedaços de uma faixa, sem os efeitos dela: para medir ruído e mostrar o espectro.
     pub(crate) fn so_faixa(&mut self, f: &Faixa, t: i64, saida: &mut [Quadro]) {
-        faixa_crua(&self.acervo, &mut self.pedacos, f, t, saida);
+        faixa_crua(&self.acervo, &mut self.pedacos, f, self.sem, t, saida);
     }
 }

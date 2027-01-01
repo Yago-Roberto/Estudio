@@ -95,7 +95,7 @@ pub struct Faixa {
 pub struct Mesa {
     pub faixas: Vec<Faixa>,
     #[serde(default)]
-    proximo: u64,
+    pub(crate) proximo: u64,
 }
 
 /// Um arquivo que acabou de entrar no acervo.
@@ -128,6 +128,8 @@ pub struct Alvo {
 pub enum Acao {
     /// Cada arquivo numa faixa nova, ou todos em `faixa`, um atrás do outro.
     Por { novos: Vec<Novo>, #[serde(default)] faixa: Option<u64>, #[serde(default)] inicio: i64 },
+    /// Uma faixa vazia.
+    NovaFaixa { nome: String },
     TirarFaixa { id: u64 },
     NomeFaixa { id: u64, nome: String },
     GanhoFaixa { id: u64, valor: f32 },
@@ -181,6 +183,14 @@ impl Mesa {
     fn novo_id(&mut self) -> u64 {
         self.proximo += 1;
         self.proximo
+    }
+
+    fn nova_faixa(&mut self, nome: &str) -> u64 {
+        let id = self.novo_id();
+        // a primeira cor que ninguém usa
+        let cor = (0..).find(|c| self.faixas.iter().all(|f| f.cor != *c)).unwrap_or(0);
+        self.faixas.push(Faixa { id, nome: nome.chars().take(60).collect(), cor, ..Default::default() });
+        id
     }
 
     pub fn duracao(&self) -> i64 {
@@ -335,13 +345,7 @@ impl Mesa {
                 for n in novos.iter().filter(|n| n.total > 0) {
                     let f = match faixa {
                         Some(f) => *f,
-                        None => {
-                            let id = self.novo_id();
-                            // a primeira cor que ninguém usa
-                            let cor = (0..).find(|c| self.faixas.iter().all(|f| f.cor != *c)).unwrap_or(0);
-                            self.faixas.push(Faixa { id, nome: n.nome.clone(), cor, ..Default::default() });
-                            id
-                        }
+                        None => self.nova_faixa(&n.nome),
                     };
                     let id = self.novo_id();
                     let f = self.faixa_mut(f)?;
@@ -353,6 +357,10 @@ impl Mesa {
                     ids.push(id);
                 }
                 Ok(ids)
+            }
+            Acao::NovaFaixa { nome } => {
+                self.nova_faixa(nome);
+                Ok(Vec::new())
             }
             Acao::TirarFaixa { id } => {
                 self.faixa_mut(*id)?;
@@ -571,7 +579,11 @@ pub struct Edicao {
     /// Como estava quando o dedo começou a arrastar.
     base: Option<std::sync::Arc<Mesa>>,
     copia: Option<Copia>,
+    /// O histórico de quando uma tela com Cancelar e Aplicar foi aberta.
+    marca: Option<Marca>,
 }
+
+type Marca = (std::sync::Arc<Mesa>, Vec<std::sync::Arc<Mesa>>, Vec<std::sync::Arc<Mesa>>);
 
 impl Edicao {
     pub fn nova(mut mesa: Mesa) -> Edicao {
@@ -624,6 +636,29 @@ impl Edicao {
         let (de, para) = if volta { (&mut self.antes, &mut self.depois) } else { (&mut self.depois, &mut self.antes) };
         if let Some(m) = de.pop() {
             para.push(std::mem::replace(&mut self.mesa, m));
+        }
+    }
+
+    /// Daqui até [`Edicao::aplicar`] ou [`Edicao::cancelar`], tudo vale por um passo só.
+    pub fn marcar(&mut self) {
+        self.soltar();
+        self.marca = Some((self.mesa.clone(), self.antes.clone(), self.depois.clone()));
+    }
+
+    pub fn aplicar(&mut self) {
+        self.soltar();
+        if let Some((mesa, antes, depois)) = self.marca.take() {
+            (self.antes, self.depois) = (antes, depois);
+            if mesa.faixas != self.mesa.faixas {
+                self.lembrar(mesa);
+            }
+        }
+    }
+
+    pub fn cancelar(&mut self) {
+        self.base = None;
+        if let Some((mesa, antes, depois)) = self.marca.take() {
+            (self.mesa, self.antes, self.depois) = (mesa, antes, depois);
         }
     }
 
